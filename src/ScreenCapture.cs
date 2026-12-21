@@ -509,6 +509,7 @@ float4 PS(VSOut i) : SV_Target
                 if (info.ProtectedContentMaskedOut != 0) ProtectedContentSeen = true;
                 if (info.LastPresentTime == 0) return 0; // only the mouse pointer moved
                 LastPresentQpc = info.LastPresentTime;
+                LastFrameProtected = info.ProtectedContentMaskedOut != 0;
 
                 tex = Com.QI(resource, D3D.IID_ID3D11Texture2D);
                 if (tex == IntPtr.Zero) { LastError = "frame is not a texture"; return -1; }
@@ -571,6 +572,9 @@ float4 PS(VSOut i) : SV_Target
 
         /// <summary>QueryPerformanceCounter time at which the last captured image was presented (same clock as Stopwatch.GetTimestamp).</summary>
         public long LastPresentQpc;
+
+        /// <summary>True when Windows blacked out copy-protected content (DRM video) in the last captured image.</summary>
+        public bool LastFrameProtected;
 
         /// <summary>scRGB multiplier so that the user's "SDR content brightness" maps to 1.0.</summary>
         static float QuerySdrScale(string gdiName)

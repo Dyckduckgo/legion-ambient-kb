@@ -26,6 +26,13 @@ namespace LegionAmbient
         public bool Mirror = false;
         public bool AllLampArrays = false;
         public bool Paused = false;
+        /// <summary>What to show while copy-protected video is blacked out on screen.</summary>
+        public int ProtectedVideo = ProtectedSound;
+        /// <summary>React to sound all the time, ignoring the screen.</summary>
+        public bool SoundOnly = false;
+
+        public const int ProtectedSound = 0, ProtectedGlow = 1, ProtectedDark = 2;
+        static readonly string[] ProtectedNames = { "sound", "glow", "dark" };
 
         public Config Clone() { return (Config)MemberwiseClone(); }
 
@@ -79,6 +86,13 @@ namespace LegionAmbient
                 case "mirror": Mirror = B(v); break;
                 case "alllamparrays": AllLampArrays = B(v); break;
                 case "paused": Paused = B(v); break;
+                case "soundonly": SoundOnly = B(v); break;
+                case "protectedvideo":
+                    {
+                        int k = Array.IndexOf(ProtectedNames, v.Trim().ToLowerInvariant());
+                        ProtectedVideo = k >= 0 ? k : I(v);
+                        break;
+                    }
             }
         }
 
@@ -109,6 +123,7 @@ namespace LegionAmbient
             WhiteR = Clamp(WhiteR, 0, 255); WhiteG = Clamp(WhiteG, 0, 255); WhiteB = Clamp(WhiteB, 0, 255);
             KeepAliveMs = Clamp(KeepAliveMs, 100, 5000);
             GridWidth = Clamp(GridWidth, 32, 256);
+            ProtectedVideo = Clamp(ProtectedVideo, ProtectedSound, ProtectedDark);
         }
 
         public void Save(string path)
@@ -126,6 +141,8 @@ namespace LegionAmbient
             sb.AppendLine("regionBottom=" + RegionBottom + "       ;   (0 / 100 = whole screen, 50 / 100 = bottom half)");
             sb.AppendLine("blackBars=" + (BlackBars ? "true" : "false") + "       ; ignore movie letterbox / pillarbox bars");
             sb.AppendLine("mirror=" + (Mirror ? "true" : "false") + "         ; swap left and right");
+            sb.AppendLine("protectedVideo=" + ProtectedNames[ProtectedVideo] + "  ; copy-protected video (Netflix, Prime...) is hidden from capture: sound = react to the audio, glow = soft ambient light, dark = show the black");
+            sb.AppendLine("soundOnly=" + (SoundOnly ? "true" : "false") + "      ; true = always react to sound instead of the screen");
             sb.AppendLine();
             sb.AppendLine("[color]");
             sb.AppendLine("saturation=" + Saturation.ToString("0.###", Inv) + "      ; 1.0 = as on screen, >1 more vivid");

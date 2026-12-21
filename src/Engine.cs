@@ -19,6 +19,13 @@ namespace LegionAmbient
         public volatile bool KeyboardFound;
         public volatile bool ProtectedContent;
 
+        public const int SourceScreen = 0, SourceSound = 1, SourceGlow = 2;
+        /// <summary>Where the colours come from right now: the screen, the PC's sound, or the ambient glow.</summary>
+        public volatile int LightSource;
+        /// <summary>Copy-protected video is on screen right now (Windows shows it to us as black).</summary>
+        public volatile bool ProtectedNow;
+        AudioMeter audio;
+
         public Engine(Config c) { cfg = c; paused = c.Paused; }
 
         public void Start()
@@ -59,6 +66,7 @@ namespace LegionAmbient
         {
             public LampArrayDevice Dev;
             public ColorEngine Colors;
+            public SoundLight Sound;
             public float[] Lin, Target, Current;
             public byte[] Bytes, LastSent;
             public bool Controlled;
@@ -71,8 +79,9 @@ namespace LegionAmbient
             var timer = new PreciseTimer();
             var clock = Stopwatch.StartNew();
             double nextDevTry = 0, nextCapTry = 0, lastCapOk = 0, lastFrame = 0, lastStep = 0, lastSend = -10, fpsStart = 0, trimAt = 0;
+            double lastProtectedAt = -100, audioIdleSince = -1;
             int fpsCount = 0, capFailures = 0;
-            bool haveTarget = false, converged = true;
+            bool haveTarget = false, converged = true, protectedOn = false;
             string capError = "";
             bool lastAllLamps = cfg.AllLampArrays;
 
@@ -104,6 +113,8 @@ namespace LegionAmbient
                     {
                         if (outputs.Count > 0) CloseOutputs(outputs, true);
                         if (cap != null) { cap.Dispose(); cap = null; }
+                        StopAudio();
+                        protectedOn = false; ProtectedNow = false; LightSource = SourceScreen;
                         haveTarget = false;
                         Status = "Paused";
                         MeasuredFps = 0;
@@ -134,6 +145,7 @@ namespace LegionAmbient
                             var o = new Output();
                             o.Dev = d;
                             o.Colors = new ColorEngine(d.HorizontalFractions());
+                            o.Sound = new SoundLight(d.HorizontalFractions());
                             o.Lin = new float[d.LampCount * 3];
                             o.Target = new float[d.LampCount * 3];
                             o.Current = new float[d.LampCount * 3];
@@ -198,7 +210,8 @@ namespace LegionAmbient
 
                     double keepAlive = c.KeepAliveMs / 1000.0;
                     uint timeout = 0;
-                    if (!haveTarget) timeout = 100;   // block until the first image arrives
+                    if (LightSource != SourceScreen) timeout = 0;   // sound/glow: animate every frame, never wait on the screen
+                    else if (!haveTarget) timeout = 100;   // block until the first image arrives
                     else if (converged) timeout = (uint)Math.Max(0, Math.Min(250, (lastSend + keepAlive - now) * 1000));
 
                     int r;
@@ -213,16 +226,64 @@ namespace LegionAmbient
                         continue;
                     }
                     lastCapOk = now;
-                    if (cap.ProtectedContentSeen && !ProtectedContent) { ProtectedContent = true; Log.Write("Some on-screen content is DRM protected and appears black to capture."); }
+                    if (cap.ProtectedContentSeen && !ProtectedContent) { ProtectedContent = true; Log.Write("Copy-protected (DRM) video seen on screen; Windows blacks it out for every screen capture."); }
 
-                    bool animated = haveTarget && !converged;
+                    // ---------------- copy-protected video: Windows hands us black where it plays
                     if (r > 0)
+                    {
+                        if (cap.LastFrameProtected)
+                        {
+                            lastProtectedAt = now;
+                            if (!protectedOn) { protectedOn = true; Log.Write("Copy-protected video on screen: using " + (c.SoundOnly ? "sound" : ProtectedChoice(c))); }
+                        }
+                        else if (protectedOn && now - lastProtectedAt > 1.5)
+                        {
+                            protectedOn = false;
+                            Log.Write("Copy-protected video gone: back to screen colours");
+                        }
+                    }
+                    ProtectedNow = protectedOn;
+
+                    // ---------------- where the colours come from
+                    int source = SourceScreen;
+                    if (c.SoundOnly) source = SourceSound;
+                    else if (protectedOn && c.ProtectedVideo == Config.ProtectedSound) source = SourceSound;
+                    else if (protectedOn && c.ProtectedVideo == Config.ProtectedGlow) source = SourceGlow;
+                    LightSource = source;
+                    if (source == SourceSound)
+                    {
+                        if (audio == null) { audio = new AudioMeter(); audio.Start(); Log.Write("Listening to the PC's sound"); }
+                        audioIdleSince = -1;
+                    }
+                    else if (audio != null)
+                    {
+                        // keep listening a little while, in case the protected video comes straight back
+                        if (audioIdleSince < 0) audioIdleSince = now;
+                        else if (now - audioIdleSince > 15) StopAudio();
+                    }
+
+                    bool animated = (haveTarget && !converged) || source != SourceScreen;
+                    bool fresh = false;
+                    if (source != SourceScreen)
+                    {
+                        foreach (var o in outputs)
+                        {
+                            o.Sound.Render(now, source == SourceSound ? audio : null, o.Lin);
+                            ColorEngine.Shape(o.Lin, c, o.Target);
+                        }
+                        fresh = true;
+                    }
+                    else if (r > 0)
                     {
                         foreach (var o in outputs)
                         {
                             o.Colors.Compute(cap.Grid, cap.GridW, cap.GridH, c, now, o.Lin);
                             ColorEngine.Shape(o.Lin, c, o.Target);
                         }
+                        fresh = true;
+                    }
+                    if (fresh)
+                    {
                         if (!haveTarget)
                         {
                             foreach (var o in outputs) Array.Copy(o.Target, o.Current, o.Target.Length);
@@ -234,10 +295,11 @@ namespace LegionAmbient
                     if (r > 0 || animated) lastFrame = now;
                     if (!haveTarget) continue;
 
-                    // ---------------- smoothing
+                    // ---------------- smoothing (a little snappier for sound, so hits read as hits)
                     double dt = Math.Min(0.25, Math.Max(0, now - lastStep));
                     lastStep = now;
-                    float a = c.SmoothingMs <= 0 ? 1f : (float)(1.0 - Math.Exp(-dt * 1000.0 / c.SmoothingMs));
+                    double smoothMs = source == SourceScreen ? c.SmoothingMs : Math.Min(c.SmoothingMs, 50);
+                    float a = smoothMs <= 0 ? 1f : (float)(1.0 - Math.Exp(-dt * 1000.0 / smoothMs));
                     converged = true;
                     foreach (var o in outputs)
                     {
@@ -278,7 +340,10 @@ namespace LegionAmbient
                     {
                         MeasuredFps = (int)Math.Round(fpsCount / (now - fpsStart));
                         fpsCount = 0; fpsStart = now;
-                        Status = "Syncing " + cap.OutputName.Replace("\\\\.\\", "") + (cap.Hdr ? " (HDR)" : "");
+                        if (source == SourceSound) Status = protectedOn && !c.SoundOnly ? "Copy-protected video: reacting to sound" : "Reacting to sound";
+                        else if (source == SourceGlow) Status = "Copy-protected video: ambient glow";
+                        else if (protectedOn) Status = "Copy-protected video is black to capture";
+                        else Status = "Syncing " + cap.OutputName.Replace("\\\\.\\", "") + (cap.Hdr ? " (HDR)" : "");
                     }
                 }
             }
@@ -291,9 +356,26 @@ namespace LegionAmbient
             {
                 CloseOutputs(outputs, true);
                 if (cap != null) cap.Dispose();
+                StopAudio();
                 timer.Dispose();
             }
         }
+
+        void StopAudio()
+        {
+            if (audio == null) return;
+            audio.Stop();
+            audio = null;
+            Log.Write("Stopped listening to sound");
+        }
+
+        static string ProtectedChoice(Config c)
+        {
+            return c.ProtectedVideo == Config.ProtectedSound ? "sound" : (c.ProtectedVideo == Config.ProtectedGlow ? "ambient glow" : "dark (as captured)");
+        }
+
+        /// <summary>Live sound levels for diagnostics, or null when not listening.</summary>
+        public AudioMeter Audio { get { return audio; } }
 
         static void TrimMemory()
         {

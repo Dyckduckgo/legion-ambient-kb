@@ -11,8 +11,9 @@ namespace LegionAmbient
     internal sealed class TrayApp
     {
         const uint WM_TRAY = Native.WM_APP + 1;
-        const int ID_PAUSE = 100, ID_EXIT = 101, ID_SETTINGS = 102, ID_AUTOSTART = 103, ID_DYNLIGHT = 104, ID_RECONNECT = 105, ID_LOG = 106, ID_SHOWCASE = 107;
-        const int ID_BRIGHT = 200, ID_SMOOTH = 300, ID_REGION = 400, ID_STYLE = 500, ID_FPS = 600;
+        const int ID_PAUSE = 100, ID_EXIT = 101, ID_SETTINGS = 102, ID_AUTOSTART = 103, ID_DYNLIGHT = 104, ID_RECONNECT = 105, ID_LOG = 106, ID_SHOWCASE = 107, ID_SOUNDONLY = 108;
+        const int ID_BRIGHT = 200, ID_SMOOTH = 300, ID_REGION = 400, ID_STYLE = 500, ID_FPS = 600, ID_PROTECTED = 700;
+        static readonly string[] ProtectedNames = { "React to sound", "Ambient glow", "Go dark" };
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string RunName = "LegionAmbientKeyboard";
 
@@ -35,6 +36,7 @@ namespace LegionAmbient
         string lastProblem = "";
         bool showcaseActive;      // the showcase window owns the keyboard; live sync is held paused
         Process showcaseProc;
+        bool protectedNoticeShown;
 
         public TrayApp(Engine engine, Config cfg)
         {
@@ -158,6 +160,7 @@ namespace LegionAmbient
                         return new IntPtr(1);
                     case Native.WM_TIMER:
                         CheckShowcase();
+                        CheckProtectedVideo();
                         CheckConfigFile();
                         if (++ticks % 5 == 3) CheckLightingSetup();
                         RefreshIcon(false);
@@ -200,13 +203,16 @@ namespace LegionAmbient
         {
             IntPtr menu = Native.CreatePopupMenu();
             IntPtr mBright = Native.CreatePopupMenu(), mSmooth = Native.CreatePopupMenu(), mRegion = Native.CreatePopupMenu(),
-                mStyle = Native.CreatePopupMenu(), mFps = Native.CreatePopupMenu();
+                mStyle = Native.CreatePopupMenu(), mFps = Native.CreatePopupMenu(), mProtected = Native.CreatePopupMenu();
             try
             {
                 Native.AppendMenu(menu, Native.MF_STRING | Native.MF_GRAYED, IntPtr.Zero, StatusText());
                 Native.AppendMenu(menu, Native.MF_SEPARATOR, IntPtr.Zero, null);
                 Item(menu, ID_PAUSE, cfg.Paused ? "Resume sync" : "Pause sync", false, false);
                 Native.AppendMenu(menu, showcaseActive ? Native.MF_STRING | Native.MF_GRAYED : Native.MF_STRING, new IntPtr(ID_SHOWCASE), "Keyboard showcase");
+                Item(menu, ID_SOUNDONLY, "React to sound instead of screen", cfg.SoundOnly, false);
+                for (int i = 0; i < ProtectedNames.Length; i++) Item(mProtected, ID_PROTECTED + i, ProtectedNames[i], cfg.ProtectedVideo == i, true);
+                Native.AppendMenu(menu, Native.MF_POPUP, mProtected, "Copy-protected video (Netflix...)");
                 Native.AppendMenu(menu, Native.MF_SEPARATOR, IntPtr.Zero, null);
 
                 for (int i = 0; i < Brightness.Length; i++) Item(mBright, ID_BRIGHT + i, Brightness[i] + "%", cfg.Brightness == Brightness[i], true);
@@ -263,6 +269,9 @@ namespace LegionAmbient
                 case ID_SHOWCASE:
                     StartShowcase();
                     return;
+                case ID_SOUNDONLY:
+                    c.SoundOnly = !c.SoundOnly;
+                    break;
                 case ID_AUTOSTART:
                     SetAutostart(!IsAutostart());
                     return;
@@ -286,6 +295,7 @@ namespace LegionAmbient
                     else if (id == ID_STYLE) { c.Saturation = 1.25; c.VividWeight = 6; }
                     else if (id == ID_STYLE + 1) { c.Saturation = 1.0; c.VividWeight = 0; }
                     else if (id >= ID_FPS && id < ID_FPS + FpsChoices.Length) c.Fps = FpsChoices[id - ID_FPS];
+                    else if (id >= ID_PROTECTED && id < ID_PROTECTED + ProtectedNames.Length) c.ProtectedVideo = id - ID_PROTECTED;
                     else return;
                     break;
             }
@@ -374,6 +384,19 @@ namespace LegionAmbient
             engine.SetPaused(cfg.Paused);
             Log.Write("showcase ended; live sync " + (cfg.Paused ? "stays paused" : "resumed"));
             RefreshIcon(true);
+        }
+
+        /// <summary>The first time copy-protected video shows up, explain once why the keyboard isn't following the picture.</summary>
+        void CheckProtectedVideo()
+        {
+            if (protectedNoticeShown || !engine.ProtectedNow || cfg.Paused || showcaseActive) return;
+            protectedNoticeShown = true;
+            if (cfg.SoundOnly) return; // already reacting to sound by choice
+            string what = cfg.ProtectedVideo == Config.ProtectedSound ? "so the keyboard is reacting to its sound instead."
+                        : cfg.ProtectedVideo == Config.ProtectedGlow ? "so the keyboard shows a soft ambient glow instead."
+                        : "so the keyboard goes dark while it plays.";
+            Balloon("Copy-protected video", "Windows hides copy-protected video (Netflix, Prime Video...) from screen capture, " + what +
+                    " Change this under Copy-protected video in the tray menu.", false);
         }
 
         /// <summary>Safety net: if the showcase process dies without saying goodbye, take the keyboard back.</summary>

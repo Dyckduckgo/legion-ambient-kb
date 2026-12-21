@@ -25,6 +25,7 @@
 - **Tiny.** About 2 MB of memory and about 3% of one CPU core while the screen changes. Near zero on a still screen.
 - **Works with everything on screen.** Games, video players, YouTube, Wallpaper Engine and HDR desktops.
 - **Smart colour.** Each of the 24 zones reads the part of the screen directly above it. Vivid colours win over grey, and movie letterbox bars are ignored.
+- **Netflix and other protected video handled.** Windows blacks out copy-protected video for every screen-capture tool. The app notices, switches to reacting to the movie's sound (or a soft glow), and goes back to the screen by itself when the video is gone.
 - **Nothing to install.** A single small exe that lives in the tray. It builds with the C# compiler that ships inside Windows.
 - **Showcase mode.** A 65-second full-screen demo, made for presenting the project.
 
@@ -47,6 +48,14 @@ flowchart LR
 2. **Shrink on the GPU.** A small shader averages the full frame down to a 128×80 grid in linear light. Only that 40 KB grid is copied to the CPU, never the full frame.
 3. **Map to zones.** The keyboard reports its 24 zones as a single row with exact physical positions, from 9 mm to 324 mm. Each zone takes the slice of the screen directly above it. Colourful pixels get extra weight so the light isn't muddy, and letterbox/pillarbox bars are ignored.
 4. **Output.** The colours go out as standard HID LampArray reports, the same protocol Windows Dynamic Lighting uses, with smoothing so they glide instead of flicker.
+
+**When the screen can't be read.** Copy-protected video (Netflix, Prime Video, Disney+ and similar) appears black to every screen-capture tool, and Windows flags each frame where it did that. On those frames the app switches to the PC's sound, captured with WASAPI loopback (no microphone involved):
+- Left and right audio light the left and right of the keyboard.
+- Bass-heavy sound (explosions, drums) shifts the colours warm; bright, sharp sound shifts them cool.
+- Bass hits send a wave of light out from the centre.
+- In quiet scenes it settles into a slow ambient glow.
+
+About 1.5 seconds after the protected video is gone, the app goes back to screen colours.
 
 ## Setup
 
@@ -75,6 +84,8 @@ A small rainbow keyboard icon appears in the system tray (it may be inside the `
 
 - **Pause / Resume sync**. Paused hands the keyboard back to its own lighting.
 - **Keyboard showcase**: the full-screen demo (see below).
+- **React to sound instead of screen**: the keyboard follows the PC's sound all the time, ignoring the screen.
+- **Copy-protected video (Netflix...)**: what to show while protected video is blacked out: **React to sound** (default), **Ambient glow** or **Go dark**. The first time it happens, a notification explains it.
 - **Brightness**: 100 / 75 / 50 / 25 / 10 %
 - **Smoothing**: Fast / Normal / Smooth
 - **Screen area**: whole screen, top half, middle band or bottom half
@@ -84,7 +95,7 @@ A small rainbow keyboard icon appears in the system tray (it may be inside the `
 - **Reconnect keyboard**, **Edit settings file**, **Open log**, **Windows Dynamic Lighting settings**
 - **Exit** hands the keyboard back to its own lighting.
 
-All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread` and `mirror`.
+All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread`, `mirror`, `protectedVideo` (`sound` / `glow` / `dark`) and `soundOnly`.
 
 <br clear="right">
 
@@ -149,7 +160,8 @@ The mouse pointer hides itself after a moment. A dim room makes the keyboard pop
 
 ## Good to know
 
-- **DRM video.** Netflix, Prime Video and similar in Edge or Chrome use hardware DRM, which appears black to every screen-capture tool, so the keyboard goes dark there. YouTube, local video players (VLC, mpv, MPC), games and Wallpaper Engine all work.
+- **Copy-protected video.** Netflix, Prime Video, Disney+, rented YouTube movies and similar appear black to every screen-capture tool, so the keyboard can't follow their picture. It reacts to their sound instead (see [When the screen can't be read](#how-it-works)). Regular YouTube, local video players (VLC, mpv, MPC), games and Wallpaper Engine are not protected and sync normally.
+  - If you'd rather have screen colours for these too: in Chrome or Edge, turning off *Settings → System → "Use graphics acceleration when available"* often makes them play through a path Windows doesn't black out, at lower video quality. The Netflix and Prime desktop apps have no such option.
 - **Lock screen and UAC prompts.** Windows hides these from capture. If capture is unavailable for more than 3 seconds, the keyboard goes back to its own lighting, and sync resumes by itself once the desktop is back.
 - **HDR on/off, resolution or display changes.** Handled automatically; the capture re-initialises in well under a second.
 - **Sleep/resume and GPU mode switches (Hybrid ↔ dGPU).** The app is built to reconnect to the keyboard and screen after these. If the lights ever stay stuck, use **Reconnect keyboard** in the tray menu.
@@ -167,7 +179,11 @@ This produces `bin\LegionAmbient.exe` and its `.exe.config`. If the app is runni
 
 ## Diagnostics
 
-- `LegionAmbient.exe --probe` makes no lighting changes. It writes `diagnostics.txt` (keyboard zones, Dynamic Lighting state, a 3-second capture test and the current zone colours) and `diagnostics-grid.bmp` (what the keyboard "sees").
+- `LegionAmbient.exe --probe` makes no lighting changes. It writes `diagnostics.txt` and `diagnostics-grid.bmp`:
+  - `diagnostics.txt` lists the keyboard zones and the Dynamic Lighting state.
+  - It records a 3-second screen capture test and the current zone colours.
+  - It records a 3-second sound test: loudness, left/right, bass hits, warmth, and the colours sound mode would show.
+  - `diagnostics-grid.bmp` is what the keyboard "sees" on screen.
 - `LegionAmbient.exe --test 20` cycles red, green, blue and white, runs a light from left to right, then shows a rainbow, for 20 s.
 - `tools\test-pattern.ps1` plays a 22-second full-screen pattern for checking live sync while the app is running.
 
@@ -177,7 +193,9 @@ This produces `bin\LegionAmbient.exe` and its `.exe.config`. If the app is runni
 src\LampArray.cs        HID LampArray driver (layout discovered from the device and verified)
 src\ScreenCapture.cs    DXGI duplication + GPU downscale shader (SDR and HDR)
 src\ColorEngine.cs      screen grid -> 24 zone colours, black-bar detection, colour shaping
-src\Engine.cs           capture/colour/keyboard loop, smoothing, recovery
+src\Engine.cs           capture/colour/keyboard loop, smoothing, recovery, protected-video switch
+src\AudioMeter.cs       WASAPI loopback: loudness, left/right, bass/treble balance, bass hits
+src\SoundLight.cs       sound-reactive light and ambient glow
 src\Tray.cs             Win32 tray icon and menu (no WinForms, to keep memory low)
 src\Config.cs           ini settings
 src\Program.cs          entry point, logging, Dynamic Lighting setup check, diagnostics

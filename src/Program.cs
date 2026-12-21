@@ -103,7 +103,10 @@ namespace LegionAmbient
             Log.Write("---- Legion Ambient Keyboard 1.0 starting (" + AppPaths.ExePath + ")");
 
             Config cfg = Config.Load(AppPaths.ConfigFile);
-            if (!File.Exists(AppPaths.ConfigFile)) { try { cfg.Save(AppPaths.ConfigFile); } catch { } }
+            // Write the file if it is missing, or rewrite it (same values) when it predates newer options, so they show up there.
+            bool outdated = false;
+            try { outdated = File.Exists(AppPaths.ConfigFile) && File.ReadAllText(AppPaths.ConfigFile).IndexOf("protectedVideo", StringComparison.OrdinalIgnoreCase) < 0; } catch { }
+            if (!File.Exists(AppPaths.ConfigFile) || outdated) { try { cfg.Save(AppPaths.ConfigFile); } catch { } }
 
             var engine = new Engine(cfg);
             AppDomain.CurrentDomain.UnhandledException += delegate (object s, UnhandledExceptionEventArgs e)
@@ -291,6 +294,33 @@ namespace LegionAmbient
                 }
                 cap.Dispose();
             }
+
+            // Sound (used for copy-protected video and sound mode): listen for 3 s.
+            var meter = new AudioMeter();
+            meter.Start();
+            SoundLight light = devs.Count > 0 ? new SoundLight(devs[0].HorizontalFractions()) : null;
+            float[] slin = devs.Count > 0 ? new float[devs[0].LampCount * 3] : null;
+            float loudest = 0, maxLeft = 0, maxRight = 0;
+            var listen = Stopwatch.StartNew();
+            while (listen.Elapsed.TotalSeconds < 3)
+            {
+                Thread.Sleep(16);
+                loudest = Math.Max(loudest, meter.Level); maxLeft = Math.Max(maxLeft, meter.Left); maxRight = Math.Max(maxRight, meter.Right);
+                if (light != null) light.Render(listen.Elapsed.TotalSeconds, meter, slin);
+            }
+            Out(string.Format("Sound: {0}{1}; loudest {2:0.00} (left {3:0.00}, right {4:0.00}), {5} bass hits in 3 s, warmth {6:0.00}",
+                meter.State, meter.Format.Length > 0 ? " (" + meter.Format + ")" : "", loudest, maxLeft, maxRight, meter.Beats, meter.Warmth));
+            if (light != null)
+            {
+                var stgt = new float[slin.Length];
+                ColorEngine.Shape(slin, new Config(), stgt);
+                var sb = new StringBuilder("Sound-reactive colours now (left->right, sent RGB): ");
+                for (int i = 0; i < stgt.Length / 3; i++)
+                    sb.AppendFormat("{0:X2}{1:X2}{2:X2} ", (int)(stgt[i * 3] * 255 + 0.5f), (int)(stgt[i * 3 + 1] * 255 + 0.5f), (int)(stgt[i * 3 + 2] * 255 + 0.5f));
+                Out(sb.ToString());
+            }
+            meter.Stop();
+
             foreach (var d in devs) d.Dispose();
             return Finish(0);
         }
