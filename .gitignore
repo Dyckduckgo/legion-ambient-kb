@@ -1,0 +1,9 @@
+# Build output, plus the settings and log the app writes next to its exe
+bin/
+
+# Temporary files the app or build can leave behind
+*.tmp
+*.old
+.write-test
+diagnostics.txt
+diagnostics-grid.bmp
