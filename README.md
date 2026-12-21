@@ -40,10 +40,7 @@
 
 ```mermaid
 flowchart LR
-    A["Screen<br/>2560×1600"] -->|"DXGI Desktop<br/>Duplication"| B["GPU shader<br/>downscale to 128×80<br/>in linear light"]
-    B -->|"40 KB to the CPU"| C["Colour engine<br/>24 screen slices<br/>vivid weighting<br/>black-bar detection"]
-    C --> D["Smoothing<br/>gamma, saturation,<br/>brightness"]
-    D -->|"HID LampArray<br/>reports"| E["24-zone<br/>keyboard"]
+    A["Screen"] --> B["DXGI<br/>capture"] --> C["GPU<br/>128×80 grid"] --> D["Colour<br/>engine"] --> E["HID<br/>LampArray"] --> F["24-zone<br/>keyboard"]
 ```
 
 1. **Capture.** DXGI Desktop Duplication runs on the GPU that drives the panel: the Radeon 880M in Hybrid mode, the RTX in dGPU mode, picked automatically. HDR desktops are supported.
