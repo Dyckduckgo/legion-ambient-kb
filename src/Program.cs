@@ -10,8 +10,8 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Legion Ambient Keyboard")]
 [assembly: System.Reflection.AssemblyProduct("Legion Ambient Keyboard")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 namespace LegionAmbient
 {
@@ -100,7 +100,7 @@ namespace LegionAmbient
         {
             GCSettings.LatencyMode = GCLatencyMode.Batch;
             OptOutOfThrottling();
-            Log.Write("---- Legion Ambient Keyboard 1.0 starting (" + AppPaths.ExePath + ")");
+            Log.Write("---- Legion Ambient Keyboard " + typeof(Program).Assembly.GetName().Version.ToString(3) + " starting (" + AppPaths.ExePath + ")");
 
             Config cfg = Config.Load(AppPaths.ConfigFile);
             // Write the file if it is missing, or rewrite it (same values) when it predates newer options, so they show up there.

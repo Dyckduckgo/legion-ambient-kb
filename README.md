@@ -72,7 +72,7 @@ The app checks this setup and shows a tray notification if it's wrong, for examp
 
 ### 2. Run it
 
-**Download:** get `LegionAmbientKeyboard-v1.0.0.zip` from [Releases](https://github.com/Dyckduckgo/legion-ambient-kb/releases/latest), extract it anywhere and run `LegionAmbient.exe`. Windows may say *"Windows protected your PC"* because the exe isn't code-signed. Click **More info → Run anyway**.
+**Download:** get the `LegionAmbientKeyboard-vX.Y.Z.zip` file from the [latest release](https://github.com/Dyckduckgo/legion-ambient-kb/releases/latest), extract it anywhere and run `LegionAmbient.exe`. Windows may say *"Windows protected your PC"* because the exe isn't code-signed. Click **More info → Run anyway**.
 
 **Or build it yourself:** double-click `build.cmd` (see [Building](#building)), then run `bin\LegionAmbient.exe`.
 
