@@ -1,78 +1,144 @@
-# Legion Ambient Keyboard
+<h1 align="center">Legion Ambient Keyboard</h1>
 
-Real-time screen → keyboard ambient lighting for the **Lenovo Legion 5 Gen 11 (15AGP11)** 24-zone RGB keyboard.
-Anything on screen drives it: games, movies, YouTube, Wallpaper Engine, the desktop.
+<p align="center">
+  <b>Real-time screen → keyboard ambient lighting for the Lenovo Legion 5 Gen 11 24-zone RGB keyboard.</b><br>
+  Games, movies, YouTube, Wallpaper Engine, the desktop: whatever is on screen lights up the keys.
+</p>
 
-It is a tiny tray app with no installer and no dependencies. It builds with the C# compiler that ships inside Windows.
+<p align="center">
+  <a href="https://github.com/Dyckduckgo/legion-ambient-kb/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/github/v/release/Dyckduckgo/legion-ambient-kb?label=download&style=flat-square&color=22d3ee"></a>
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-0078D4?style=flat-square">
+  <img alt=".NET Framework 4.8, built into Windows" src="https://img.shields.io/badge/.NET%20Framework-4.8%20(built%20in)-512BD4?style=flat-square">
+  <img alt="Memory about 2 MB" src="https://img.shields.io/badge/memory-~2%20MB-34d399?style=flat-square">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Dyckduckgo/legion-ambient-kb?style=flat-square&color=818cf8"></a>
+</p>
 
-| | Measured on this laptop |
+<p align="center">
+  <img src="docs/images/hero-live-sync.jpg" alt="Live screen sync: a rainbow on screen, and the keyboard below showing the same rainbow as it is sent to the real keys" width="100%">
+  <br>
+  <sub>The built-in showcase during live screen sync: the keyboard reads the rainbow on screen in real time. The keyboard drawing mirrors the exact colours sent to the real keys.</sub>
+</p>
+
+## Highlights
+
+- **Real time.** 60 keyboard updates per second, about 15 ms from a frame appearing on screen to the keys changing.
+- **Tiny.** About 2 MB of memory and about 3% of one CPU core while the screen changes. Near zero on a still screen.
+- **Works with everything on screen.** Games, video players, YouTube, Wallpaper Engine and HDR desktops.
+- **Smart colour.** Each of the 24 zones reads the part of the screen directly above it. Vivid colours win over grey, and movie letterbox bars are ignored.
+- **Nothing to install.** A single small exe that lives in the tray. It builds with the C# compiler that ships inside Windows.
+- **Showcase mode.** A 65-second full-screen demo, made for presenting the project.
+
+| Measured on the Legion 5 Gen 11 (15AGP11) | |
 |---|---|
-| Memory (Task Manager "Memory" column) | **~2.3 MB** |
-| Working set | ~6 MB |
-| CPU while the screen is changing (60 fps) | ~3 % of one core (0.14 % of the whole CPU) |
-| CPU on a static screen | ~0 (it sleeps until the screen changes) |
-| Keyboard update (all 24 zones) | ~8 ms |
+| Memory (Task Manager "Memory" column) | **~2.4 MB** |
+| CPU while the screen is changing (60 fps) | ~3% of one core (0.14% of the whole CPU) |
+| CPU on a still screen | ~0 (it sleeps until the screen changes) |
+| One full keyboard update (all 24 zones) | ~8 ms |
+| Screen → keys (frame on screen to keyboard written) | ~15 ms |
 
 ## How it works
 
-1. **Capture**: DXGI Desktop Duplication on the GPU that drives the panel (the Radeon 880M in Hybrid mode, the RTX in dGPU mode, picked automatically). HDR desktops are supported.
-2. **Shrink on the GPU**: a small shader averages the 2560×1600 frame down to a 128×80 grid in linear light. Only that grid (40 KB) is copied to the CPU, never the full frame.
-3. **Map to zones**: the keyboard reports its 24 zones as a single row with exact physical positions (9 mm to 324 mm). Each zone takes the slice of the screen directly above it. Colourful pixels get extra weight so the light isn't muddy, and movie letterbox/pillarbox bars are ignored.
-4. **Output**: standard HID LampArray reports, the same protocol Windows Dynamic Lighting uses, with smoothing so colours glide instead of flicker.
+```mermaid
+flowchart LR
+    A["Screen<br/>2560×1600"] -->|"DXGI Desktop<br/>Duplication"| B["GPU shader<br/>downscale to 128×80<br/>in linear light"]
+    B -->|"40 KB to the CPU"| C["Colour engine<br/>24 screen slices<br/>vivid weighting<br/>black-bar detection"]
+    C --> D["Smoothing<br/>gamma, saturation,<br/>brightness"]
+    D -->|"HID LampArray<br/>reports"| E["24-zone<br/>keyboard"]
+```
 
-## One-time Windows setting (important)
+1. **Capture.** DXGI Desktop Duplication runs on the GPU that drives the panel: the Radeon 880M in Hybrid mode, the RTX in dGPU mode, picked automatically. HDR desktops are supported.
+2. **Shrink on the GPU.** A small shader averages the full frame down to a 128×80 grid in linear light. Only that 40 KB grid is copied to the CPU, never the full frame.
+3. **Map to zones.** The keyboard reports its 24 zones as a single row with exact physical positions, from 9 mm to 324 mm. Each zone takes the slice of the screen directly above it. Colourful pixels get extra weight so the light isn't muddy, and letterbox/pillarbox bars are ignored.
+4. **Output.** The colours go out as standard HID LampArray reports, the same protocol Windows Dynamic Lighting uses, with smoothing so they glide instead of flicker.
 
-The keyboard firmware only shows these colours while **Dynamic Lighting is on**, and Legion Space's own lighting service must not be streaming over them:
+## Setup
+
+### 1. One-time Windows setting (required)
+
+The keyboard firmware only shows these colours while **Dynamic Lighting is on**, and Legion Space's own lighting service must not be streaming over them.
 
 **Settings → Personalization → Dynamic Lighting**
 - **Use Dynamic Lighting on my devices**: **On**
 - **Background light control**: drag **Dynamic Lighting Background Controller** to the **top**, above "Legion Lighting Controller"
 - **Effects**: Solid Color
 
-The app checks this setup and shows a tray notification if it's wrong, for example after a Windows or Legion Space update changes it.
-To get Legion Space's own lighting effects back while the app is paused, move "Legion Lighting Controller" back to the top.
+The app checks this setup and shows a tray notification if it's wrong, for example after a Windows or Legion Space update changes it. To get Legion Space's own effects back while the app is paused, move "Legion Lighting Controller" back to the top.
+
+### 2. Run it
+
+**Download:** get `LegionAmbientKeyboard-v1.0.0.zip` from [Releases](https://github.com/Dyckduckgo/legion-ambient-kb/releases/latest), extract it anywhere and run `LegionAmbient.exe`. Windows may say *"Windows protected your PC"* because the exe isn't code-signed. Click **More info → Run anyway**.
+
+**Or build it yourself:** double-click `build.cmd` (see [Building](#building)), then run `bin\LegionAmbient.exe`.
 
 ## Using it
 
-Build it once (double-click `build.cmd`, see [Building](#building)), then run `bin\LegionAmbient.exe`. A small rainbow keyboard icon appears in the tray (it may be inside the `^` overflow). Right-click it for:
+<img src="docs/images/tray-menu.png" alt="The tray menu" align="right" width="290">
+
+A small rainbow keyboard icon appears in the system tray (it may be inside the `^` overflow). Right-click it for:
 
 - **Pause / Resume sync**. Paused hands the keyboard back to its own lighting.
-- **Keyboard showcase**: the full-screen demo described below.
+- **Keyboard showcase**: the full-screen demo (see below).
 - **Brightness**: 100 / 75 / 50 / 25 / 10 %
 - **Smoothing**: Fast / Normal / Smooth
 - **Screen area**: whole screen, top half, middle band or bottom half
 - **Colour style**: Vivid (default) or Natural (exact average)
 - **Update rate**: 30 / 60 / 120 fps
 - **Start with Windows**
-- **Edit settings file**, **Open log**, **Reconnect keyboard**, **Windows Dynamic Lighting settings**
+- **Reconnect keyboard**, **Edit settings file**, **Open log**, **Windows Dynamic Lighting settings**
 - **Exit** hands the keyboard back to its own lighting.
 
-All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart needed. Useful extras there: `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread` and `mirror`.
+All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread` and `mirror`.
+
+<br clear="right">
 
 ## Keyboard showcase
 
-A full-screen presentation of about 65 seconds that demonstrates the keyboard and the screen sync, built for showing the project to someone. Start it from the tray menu (**Keyboard showcase**) or with `LegionAmbient.exe --showcase`. Live sync pauses while it runs and resumes by itself afterwards.
+A full-screen presentation of about 65 seconds, built for showing the project to someone. Start it from the tray menu (**Keyboard showcase**) or with `LegionAmbient.exe --showcase`. Live sync pauses while it runs and resumes by itself afterwards.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/showcase-zones.jpg" alt="Zones act"><br><sub><b>Zones</b>: the 24 zones switch on one by one, left to right</sub></td>
+    <td width="50%"><img src="docs/images/showcase-colour.jpg" alt="Colour act"><br><sub><b>Colour</b>: red, green, blue and white wipe across the keyboard</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/showcase-motion.jpg" alt="Motion act"><br><sub><b>Motion</b>: a comet bounces between the edges, its tail stretching with speed</sub></td>
+    <td><img src="docs/images/showcase-wave.jpg" alt="Wave act"><br><sub><b>Wave</b>: a rainbow scrolling across, every frame calculated live</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/showcase-ripple.jpg" alt="Ripple act"><br><sub><b>Ripple</b>: coloured ripples spreading from different points</sub></td>
+    <td><img src="docs/images/showcase-finish.jpg" alt="Finish act"><br><sub><b>Finish</b>: back to normal live sync after a rainbow fade-out</sub></td>
+  </tr>
+</table>
+
+**Live screen sync** is the part that shows what the app really does. The window plays four test scenes: a split screen, a moving bar of light, a scrolling rainbow and drifting colour blobs. The keyboard follows them through screen capture, exactly as it does with games and video.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/live-split-screen.jpg" alt="Live sync: split screen"><br><sub>Split screen: each half of the keyboard takes the colour above it</sub></td>
+    <td width="50%"><img src="docs/images/live-ambient-scene.jpg" alt="Live sync: ambient scene"><br><sub>Ambient scene: soft moving colours, like an animated wallpaper</sub></td>
+  </tr>
+</table>
 
 | Act | What the keyboard does |
 |---|---|
 | 1 Intro | light opens out from the centre into a cyan → violet glow |
-| 2 Zones | the 24 zones switch on one by one, left to right, each its own colour |
+| 2 Zones | the 24 zones switch on one by one, each its own colour |
 | 3 Colour | red, green, blue and white wipe across the keyboard |
-| 4 Motion | a comet bounces between the edges, its tail stretching with speed |
+| 4 Motion | a comet bounces between the edges |
 | 5 Wave | a scrolling rainbow |
 | 6 Breathe | slow, eased breathing with shifting hue |
 | 7 Ripple | coloured ripples spreading from different points |
-| 8 Screen sync | **the real pipeline, live.** The window shows four test scenes (split screen, a moving bar of light, a scrolling rainbow, drifting colour blobs) and the keyboard follows them through screen capture, exactly as it does with games and video |
-| 9 Finish | rainbow fade-out, then the keyboard goes back to normal live sync |
+| 8 Screen sync | **the real pipeline, live**: four test scenes on screen, followed by the keyboard |
+| 9 Finish | rainbow fade-out, then normal live sync |
 
-What's on screen:
-- **The on-screen keyboard** mirrors the exact colours being sent to the real keyboard, frame by frame.
+**On screen:**
+- **The keyboard drawing** mirrors the exact colours sent to the real keyboard, frame by frame.
 - **The stats at the top right** are measured live:
-  - **Updates / s**: complete keyboard updates per second. The target is 60.
-  - **HID write**: how long one 24-zone update takes over USB, about 8 ms.
-  - **Screen → keys** (during screen sync): the time from a frame appearing on screen to its colours being written to the keyboard, about 15 ms.
+  - **Updates / s**: complete keyboard updates per second, target 60.
+  - **HID write**: how long one 24-zone update takes, about 8 ms.
+  - **Screen → keys** (during screen sync): from a frame appearing on screen to its colours being written to the keyboard, about 15 ms.
 
-Controls (a presentation clicker works too):
+**Controls** (a presentation clicker works too):
 
 | Key | Action |
 |---|---|
@@ -82,17 +148,15 @@ Controls (a presentation clicker works too):
 | Home | restart |
 | Esc | exit |
 
-The mouse pointer hides itself after a moment.
-
-Tip for a demo: a dim room makes the keyboard pop.
+The mouse pointer hides itself after a moment. A dim room makes the keyboard pop.
 
 ## Good to know
 
-- **DRM video**: Netflix, Prime Video and similar in Edge/Chrome with hardware DRM appear black to every screen-capture tool, so the keyboard goes dark there. YouTube, local video players (VLC, mpv, MPC), games and Wallpaper Engine all work.
-- **Lock screen / UAC prompts**: Windows hides these from capture. If capture is unavailable for more than 3 seconds, the keyboard goes back to its own lighting, and sync resumes by itself once the desktop is back.
-- **HDR on/off, resolution or display changes**: handled automatically; the capture re-initialises in well under a second. Tested on this laptop.
-- **Sleep/resume and switching GPU mode (Hybrid ↔ dGPU)**: the app reconnects to the keyboard and screen after these. The code handles them, but they haven't been tested on this machine yet. If the lights ever stay stuck, use **Reconnect keyboard** in the tray menu.
-- **Multiple monitors**: follows the primary display. Set `monitor=2` and so on in the ini to pick another one.
+- **DRM video.** Netflix, Prime Video and similar in Edge or Chrome use hardware DRM, which appears black to every screen-capture tool, so the keyboard goes dark there. YouTube, local video players (VLC, mpv, MPC), games and Wallpaper Engine all work.
+- **Lock screen and UAC prompts.** Windows hides these from capture. If capture is unavailable for more than 3 seconds, the keyboard goes back to its own lighting, and sync resumes by itself once the desktop is back.
+- **HDR on/off, resolution or display changes.** Handled automatically; the capture re-initialises in well under a second.
+- **Sleep/resume and GPU mode switches (Hybrid ↔ dGPU).** The app is built to reconnect to the keyboard and screen after these. If the lights ever stay stuck, use **Reconnect keyboard** in the tray menu.
+- **Multiple monitors.** It follows the primary display. Set `monitor=2` (and so on) in the ini to pick another one.
 
 ## Building
 
@@ -102,26 +166,29 @@ Double-click `build.cmd`, or run:
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-Output: `bin\LegionAmbient.exe` (+ `.exe.config`). Exit the running app from the tray first.
-
-The showcase window uses WPF, which is part of the same in-box .NET Framework. Only the showcase process loads it; the tray app stays at about 2 MB.
+This produces `bin\LegionAmbient.exe` and its `.exe.config`. If the app is running, exit it from the tray first. Nothing needs installing: the build uses the C# compiler and WPF that ship with the .NET Framework inside Windows. Only the showcase window loads WPF, as a separate process, so the tray app stays at about 2 MB.
 
 ## Diagnostics
 
-- `LegionAmbient.exe --probe` makes no lighting changes. It writes `diagnostics.txt` (keyboard zones, Dynamic Lighting state, a 3-second capture test, current zone colours) and `diagnostics-grid.bmp` (what the keyboard "sees").
-- `LegionAmbient.exe --test 20` cycles red/green/blue/white, runs a light left→right, then a rainbow, for 20 s.
-- `tools\test-pattern.ps1` is a 22-second full-screen pattern for checking the live sync (run it while the app is running).
+- `LegionAmbient.exe --probe` makes no lighting changes. It writes `diagnostics.txt` (keyboard zones, Dynamic Lighting state, a 3-second capture test and the current zone colours) and `diagnostics-grid.bmp` (what the keyboard "sees").
+- `LegionAmbient.exe --test 20` cycles red, green, blue and white, runs a light from left to right, then shows a rainbow, for 20 s.
+- `tools\test-pattern.ps1` plays a 22-second full-screen pattern for checking live sync while the app is running.
 
-## Files
+## Project layout
 
 ```
-src\LampArray.cs      HID LampArray driver (layout discovered from the device and verified)
-src\ScreenCapture.cs  DXGI duplication + GPU downscale shader (SDR and HDR)
-src\ColorEngine.cs    screen grid -> 24 zone colours, black-bar detection, colour shaping
-src\Engine.cs         capture/colour/keyboard loop, smoothing, recovery
-src\Tray.cs           Win32 tray icon and menu (no WinForms, to keep memory low)
-src\Config.cs         ini settings
-src\Program.cs        entry point, logging, Dynamic Lighting setup check, diagnostics
-src\Showcase.cs       showcase timeline, keyboard effects, and the 60 Hz light thread (incl. the live capture part)
-src\ShowcaseWindow.cs showcase window (WPF): stage, live test scenes, on-screen keyboard mirror, stats, timeline
+src\LampArray.cs        HID LampArray driver (layout discovered from the device and verified)
+src\ScreenCapture.cs    DXGI duplication + GPU downscale shader (SDR and HDR)
+src\ColorEngine.cs      screen grid -> 24 zone colours, black-bar detection, colour shaping
+src\Engine.cs           capture/colour/keyboard loop, smoothing, recovery
+src\Tray.cs             Win32 tray icon and menu (no WinForms, to keep memory low)
+src\Config.cs           ini settings
+src\Program.cs          entry point, logging, Dynamic Lighting setup check, diagnostics
+src\Showcase.cs         showcase timeline, keyboard effects and the 60 Hz light thread
+src\ShowcaseWindow.cs   showcase window (WPF): stage, live test scenes, keyboard mirror, stats
+docs\images\            screenshots used in this README
 ```
+
+## License
+
+[MIT](LICENSE)
