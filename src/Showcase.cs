@@ -481,7 +481,9 @@ namespace LegionAmbient
             var timer = new PreciseTimer();
             var sw = Stopwatch.StartNew();
             int len = n * 3;
-            float[] cur = new float[len], fx = new float[len], from = new float[len], lin = new float[len], tgt = new float[len];
+            float[] cur = new float[len], fx = new float[len], from = new float[len], lin = new float[len], tgt = new float[len], shaped = new float[len];
+            var exposure = new Exposure();
+            float peak = 0;
             byte[] bytes = new byte[len];
             ScreenCapture cap = null;
             ColorEngine colors = null;
@@ -550,12 +552,13 @@ namespace LegionAmbient
                         if (got > 0 && cap != null)
                         {
                             colors.Compute(cap.Grid, cap.GridW, cap.GridH, cfg, now, lin);
-                            ColorEngine.Shape(lin, cfg, tgt);
+                            peak = ColorEngine.Curve(lin, cfg, shaped);
                             haveTarget = true;
                             framePresent = cap.LastPresentQpc;
                         }
                         if (haveTarget)
                         {
+                            ColorEngine.Finish(shaped, cfg, exposure.Update(peak, dt, cfg.Boost), tgt);
                             float a = cfg.SmoothingMs <= 0 ? 1f : (float)(1.0 - Math.Exp(-dt * 1000.0 / cfg.SmoothingMs));
                             for (int i = 0; i < len; i++) cur[i] += (tgt[i] - cur[i]) * a;
                         }

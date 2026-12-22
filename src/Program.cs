@@ -105,7 +105,16 @@ namespace LegionAmbient
             Config cfg = Config.Load(AppPaths.ConfigFile);
             // Write the file if it is missing, or rewrite it (same values) when it predates newer options, so they show up there.
             bool outdated = false;
-            try { outdated = File.Exists(AppPaths.ConfigFile) && File.ReadAllText(AppPaths.ConfigFile).IndexOf("protectedVideo", StringComparison.OrdinalIgnoreCase) < 0; } catch { }
+            try
+            {
+                if (File.Exists(AppPaths.ConfigFile))
+                {
+                    string text = File.ReadAllText(AppPaths.ConfigFile);
+                    foreach (string key in new[] { "protectedVideo=", "boost=" })
+                        if (text.IndexOf(key, StringComparison.OrdinalIgnoreCase) < 0) outdated = true;
+                }
+            }
+            catch { }
             if (!File.Exists(AppPaths.ConfigFile) || outdated) { try { cfg.Save(AppPaths.ConfigFile); } catch { } }
 
             var engine = new Engine(cfg);
@@ -284,9 +293,15 @@ namespace LegionAmbient
                     var ce = new ColorEngine(d.HorizontalFractions());
                     var lin = new float[d.LampCount * 3];
                     var tgt = new float[d.LampCount * 3];
-                    var cfg = new Config();
+                    Config cfg = Config.Load(AppPaths.ConfigFile); // the user's own settings, so this is what their keys get
                     ce.Compute(cap.Grid, cap.GridW, cap.GridH, cfg, 0, lin);
-                    ColorEngine.Shape(lin, cfg, tgt);
+                    float peak = ColorEngine.Curve(lin, cfg, tgt);
+                    var levels = new StringBuilder("Brightest zone: ");
+                    string[] names = { "off", "normal", "strong" };
+                    for (int b = 0; b < names.Length; b++)
+                        levels.AppendFormat("{0}{1:0.0}% with boost {2}{3}", b > 0 ? ", " : "", Math.Min(1f, peak * Exposure.Wanted(peak, b)) * cfg.Brightness, names[b], b == cfg.Boost ? " (your setting)" : "");
+                    Out(levels.ToString());
+                    ColorEngine.Finish(tgt, cfg, Exposure.Wanted(peak, cfg.Boost), tgt);
                     var sb = new StringBuilder("Zone colours now (left->right, sent RGB): ");
                     for (int i = 0; i < d.LampCount; i++)
                         sb.AppendFormat("{0:X2}{1:X2}{2:X2} ", (int)(tgt[i * 3] * 255 + 0.5f), (int)(tgt[i * 3 + 1] * 255 + 0.5f), (int)(tgt[i * 3 + 2] * 255 + 0.5f));

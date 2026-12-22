@@ -67,6 +67,9 @@ namespace LegionAmbient
             public LampArrayDevice Dev;
             public ColorEngine Colors;
             public SoundLight Sound;
+            public readonly Exposure Exposure = new Exposure();
+            public float[] Shaped;   // colours after the LED curve, before boost and brightness
+            public float Peak;       // brightest channel in Shaped
             public float[] Lin, Target, Current;
             public byte[] Bytes, LastSent;
             public bool Controlled;
@@ -79,9 +82,12 @@ namespace LegionAmbient
             var timer = new PreciseTimer();
             var clock = Stopwatch.StartNew();
             double nextDevTry = 0, nextCapTry = 0, lastCapOk = 0, lastFrame = 0, lastStep = 0, lastSend = -10, fpsStart = 0, trimAt = 0;
-            double lastProtectedAt = -100, audioIdleSince = -1;
+            double lastProtectedAt = -100, audioIdleSince = -1, lastExposure = 0;
             int fpsCount = 0, capFailures = 0;
-            bool haveTarget = false, converged = true, protectedOn = false;
+            bool haveTarget = false, converged = true, protectedOn = false, exposureSettling = false;
+            bool gridReady = false;          // cap.Grid holds a real image
+            Config lastCfg = null;
+            int lastSource = SourceScreen;
             string capError = "";
             bool lastAllLamps = cfg.AllLampArrays;
 
@@ -147,6 +153,7 @@ namespace LegionAmbient
                             o.Colors = new ColorEngine(d.HorizontalFractions());
                             o.Sound = new SoundLight(d.HorizontalFractions());
                             o.Lin = new float[d.LampCount * 3];
+                            o.Shaped = new float[d.LampCount * 3];
                             o.Target = new float[d.LampCount * 3];
                             o.Current = new float[d.LampCount * 3];
                             o.Bytes = new byte[d.LampCount * 3];
@@ -176,6 +183,7 @@ namespace LegionAmbient
                         else
                         {
                             capFailures = 0; capError = "";
+                            gridReady = false;
                             lastCapOk = now;
                             trimAt = now + 4; // once the new capture has settled, give start-up memory back
                             Log.Write(string.Format("Capturing {0} on {1}: {2}x{3}{4}, grid {5}x{6}",
@@ -210,7 +218,7 @@ namespace LegionAmbient
 
                     double keepAlive = c.KeepAliveMs / 1000.0;
                     uint timeout = 0;
-                    if (LightSource != SourceScreen) timeout = 0;   // sound/glow: animate every frame, never wait on the screen
+                    if (LightSource != SourceScreen || exposureSettling) timeout = 0;   // sound/glow or boost adjusting: animate every frame
                     else if (!haveTarget) timeout = 100;   // block until the first image arrives
                     else if (converged) timeout = (uint)Math.Max(0, Math.Min(250, (lastSend + keepAlive - now) * 1000));
 
@@ -226,6 +234,7 @@ namespace LegionAmbient
                         continue;
                     }
                     lastCapOk = now;
+                    if (r > 0) gridReady = true;
                     if (cap.ProtectedContentSeen && !ProtectedContent) { ProtectedContent = true; Log.Write("Copy-protected (DRM) video seen on screen; Windows blacks it out for every screen capture."); }
 
                     // ---------------- copy-protected video: Windows hands us black where it plays
@@ -262,7 +271,7 @@ namespace LegionAmbient
                         else if (now - audioIdleSince > 15) StopAudio();
                     }
 
-                    bool animated = (haveTarget && !converged) || source != SourceScreen;
+                    bool animated = (haveTarget && !converged) || source != SourceScreen || exposureSettling;
                     bool fresh = false;
                     if (source != SourceScreen)
                     {
@@ -271,17 +280,36 @@ namespace LegionAmbient
                             o.Sound.Render(now, source == SourceSound ? audio : null, o.Lin);
                             ColorEngine.Shape(o.Lin, c, o.Target);
                         }
+                        exposureSettling = false;
                         fresh = true;
                     }
-                    else if (r > 0)
+                    else
                     {
-                        foreach (var o in outputs)
+                        // A new image, or the last one again when a setting changed or the screen takes over from sound.
+                        bool recompute = gridReady && (r > 0 || c != lastCfg || lastSource != SourceScreen);
+                        if (recompute)
+                            foreach (var o in outputs)
+                            {
+                                o.Colors.Compute(cap.Grid, cap.GridW, cap.GridH, c, now, o.Lin);
+                                o.Peak = ColorEngine.Curve(o.Lin, c, o.Shaped);
+                            }
+                        // Brightness boost: re-applied on every new image, and every frame while it is still settling.
+                        if (recompute || (haveTarget && exposureSettling))
                         {
-                            o.Colors.Compute(cap.Grid, cap.GridW, cap.GridH, c, now, o.Lin);
-                            ColorEngine.Shape(o.Lin, c, o.Target);
+                            double dtExposure = Math.Min(0.5, Math.Max(0, now - lastExposure));
+                            lastExposure = now;
+                            exposureSettling = false;
+                            foreach (var o in outputs)
+                            {
+                                float gain = o.Exposure.Update(o.Peak, dtExposure, c.Boost);
+                                if (o.Exposure.Settling) exposureSettling = true;
+                                ColorEngine.Finish(o.Shaped, c, gain, o.Target);
+                            }
+                            fresh = true;
                         }
-                        fresh = true;
                     }
+                    lastCfg = c;
+                    lastSource = source;
                     if (fresh)
                     {
                         if (!haveTarget)
@@ -290,7 +318,7 @@ namespace LegionAmbient
                             lastStep = now;
                         }
                         haveTarget = true;
-                        fpsCount++;
+                        if (r > 0 || source != SourceScreen) fpsCount++;
                     }
                     if (r > 0 || animated) lastFrame = now;
                     if (!haveTarget) continue;

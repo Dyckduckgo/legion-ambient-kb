@@ -34,6 +34,11 @@ namespace LegionAmbient
         public const int ProtectedSound = 0, ProtectedGlow = 1, ProtectedDark = 2;
         static readonly string[] ProtectedNames = { "sound", "glow", "dark" };
 
+        /// <summary>Automatic brightness boost for dark scenes.</summary>
+        public int Boost = BoostNormal;
+        public const int BoostOff = 0, BoostNormal = 1, BoostStrong = 2;
+        static readonly string[] BoostNames = { "off", "normal", "strong" };
+
         public Config Clone() { return (Config)MemberwiseClone(); }
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -87,6 +92,12 @@ namespace LegionAmbient
                 case "alllamparrays": AllLampArrays = B(v); break;
                 case "paused": Paused = B(v); break;
                 case "soundonly": SoundOnly = B(v); break;
+                case "boost":
+                    {
+                        int k = Array.IndexOf(BoostNames, v.Trim().ToLowerInvariant());
+                        Boost = k >= 0 ? k : I(v);
+                        break;
+                    }
                 case "protectedvideo":
                     {
                         int k = Array.IndexOf(ProtectedNames, v.Trim().ToLowerInvariant());
@@ -124,6 +135,7 @@ namespace LegionAmbient
             KeepAliveMs = Clamp(KeepAliveMs, 100, 5000);
             GridWidth = Clamp(GridWidth, 32, 256);
             ProtectedVideo = Clamp(ProtectedVideo, ProtectedSound, ProtectedDark);
+            Boost = Clamp(Boost, BoostOff, BoostStrong);
         }
 
         public void Save(string path)
@@ -135,6 +147,7 @@ namespace LegionAmbient
             sb.AppendLine("[sync]");
             sb.AppendLine("fps=" + Fps + "                 ; screen samples per second (5-240). 30 saves power, 60 is smooth");
             sb.AppendLine("brightness=" + Brightness + "         ; 0-100 %");
+            sb.AppendLine("boost=" + BoostNames[Boost] + "         ; lifts dark scenes so the keys stay visible: off, normal, strong");
             sb.AppendLine("smoothingMs=" + SmoothingMs + "         ; fade time constant in ms. 0 = instant, 40 fast, 80 normal, 180 smooth");
             sb.AppendLine("monitor=" + Monitor + "              ; 0 = primary display, 1..n = specific display");
             sb.AppendLine("regionTop=" + RegionTop + "            ; part of the screen to sample, in % from the top");

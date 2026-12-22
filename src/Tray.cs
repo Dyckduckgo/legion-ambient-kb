@@ -12,8 +12,9 @@ namespace LegionAmbient
     {
         const uint WM_TRAY = Native.WM_APP + 1;
         const int ID_PAUSE = 100, ID_EXIT = 101, ID_SETTINGS = 102, ID_AUTOSTART = 103, ID_DYNLIGHT = 104, ID_RECONNECT = 105, ID_LOG = 106, ID_SHOWCASE = 107, ID_SOUNDONLY = 108;
-        const int ID_BRIGHT = 200, ID_SMOOTH = 300, ID_REGION = 400, ID_STYLE = 500, ID_FPS = 600, ID_PROTECTED = 700;
+        const int ID_BRIGHT = 200, ID_SMOOTH = 300, ID_REGION = 400, ID_STYLE = 500, ID_FPS = 600, ID_PROTECTED = 700, ID_BOOST = 800;
         static readonly string[] ProtectedNames = { "React to sound", "Ambient glow", "Go dark" };
+        static readonly string[] BoostNames = { "Off", "Normal", "Strong" };
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string RunName = "LegionAmbientKeyboard";
 
@@ -203,7 +204,7 @@ namespace LegionAmbient
         {
             IntPtr menu = Native.CreatePopupMenu();
             IntPtr mBright = Native.CreatePopupMenu(), mSmooth = Native.CreatePopupMenu(), mRegion = Native.CreatePopupMenu(),
-                mStyle = Native.CreatePopupMenu(), mFps = Native.CreatePopupMenu(), mProtected = Native.CreatePopupMenu();
+                mStyle = Native.CreatePopupMenu(), mFps = Native.CreatePopupMenu(), mProtected = Native.CreatePopupMenu(), mBoost = Native.CreatePopupMenu();
             try
             {
                 Native.AppendMenu(menu, Native.MF_STRING | Native.MF_GRAYED, IntPtr.Zero, StatusText());
@@ -217,6 +218,9 @@ namespace LegionAmbient
 
                 for (int i = 0; i < Brightness.Length; i++) Item(mBright, ID_BRIGHT + i, Brightness[i] + "%", cfg.Brightness == Brightness[i], true);
                 Native.AppendMenu(menu, Native.MF_POPUP, mBright, "Brightness");
+
+                for (int i = 0; i < BoostNames.Length; i++) Item(mBoost, ID_BOOST + i, BoostNames[i], cfg.Boost == i, true);
+                Native.AppendMenu(menu, Native.MF_POPUP, mBoost, "Boost dark scenes");
 
                 for (int i = 0; i < Smoothing.Length; i++) Item(mSmooth, ID_SMOOTH + i, SmoothingNames[i], cfg.SmoothingMs == Smoothing[i], true);
                 Native.AppendMenu(menu, Native.MF_POPUP, mSmooth, "Smoothing");
@@ -296,6 +300,7 @@ namespace LegionAmbient
                     else if (id == ID_STYLE + 1) { c.Saturation = 1.0; c.VividWeight = 0; }
                     else if (id >= ID_FPS && id < ID_FPS + FpsChoices.Length) c.Fps = FpsChoices[id - ID_FPS];
                     else if (id >= ID_PROTECTED && id < ID_PROTECTED + ProtectedNames.Length) c.ProtectedVideo = id - ID_PROTECTED;
+                    else if (id >= ID_BOOST && id < ID_BOOST + BoostNames.Length) c.Boost = id - ID_BOOST;
                     else return;
                     break;
             }

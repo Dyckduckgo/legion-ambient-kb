@@ -195,14 +195,19 @@ namespace LegionAmbient
             return total > 0 && lit * 10 <= total;
         }
 
-        /// <summary>Saturation, LED response curve, brightness, white balance. Output 0..1 per channel.</summary>
+        /// <summary>Saturation, LED response curve, brightness, white balance. Output 0..1 per channel. No exposure boost.</summary>
         public static void Shape(float[] lin, Config cfg, float[] target)
+        {
+            Curve(lin, cfg, target);
+            Finish(target, cfg, 1f, target);
+        }
+
+        /// <summary>Saturation and LED response curve (output 0..1 per channel). Returns the brightest channel of any lamp.</summary>
+        public static float Curve(float[] lin, Config cfg, float[] outv)
         {
             float sat = (float)cfg.Saturation;
             float expo = (float)(cfg.Gamma / 2.2);
-            float bright = cfg.Brightness / 100f;
-            float floor = cfg.MinBrightness / 100f;
-            float wr = cfg.WhiteR / 255f, wg = cfg.WhiteG / 255f, wb = cfg.WhiteB / 255f;
+            float peak = 0f;
             int n = lin.Length / 3;
             for (int l = 0; l < n; l++)
             {
@@ -219,10 +224,70 @@ namespace LegionAmbient
                 {
                     r = (float)Math.Pow(r, expo); g = (float)Math.Pow(g, expo); b = (float)Math.Pow(b, expo);
                 }
+                outv[l * 3] = r; outv[l * 3 + 1] = g; outv[l * 3 + 2] = b;
+                m = Math.Max(r, Math.Max(g, b));
+                if (m > peak) peak = m;
+            }
+            return peak;
+        }
+
+        /// <summary>Exposure gain (keeping each colour's hue when it would clip), brightness, minimum brightness, white balance.</summary>
+        public static void Finish(float[] v, Config cfg, float gain, float[] target)
+        {
+            float bright = cfg.Brightness / 100f;
+            float floor = cfg.MinBrightness / 100f;
+            float wr = cfg.WhiteR / 255f, wg = cfg.WhiteG / 255f, wb = cfg.WhiteB / 255f;
+            int n = v.Length / 3;
+            for (int l = 0; l < n; l++)
+            {
+                float r = v[l * 3] * gain, g = v[l * 3 + 1] * gain, b = v[l * 3 + 2] * gain;
+                float m = Math.Max(r, Math.Max(g, b));
+                if (m > 1f) { r /= m; g /= m; b /= m; }
                 r *= bright; g *= bright; b *= bright;
                 if (floor > 0f) { r = floor + r * (1f - floor); g = floor + g * (1f - floor); b = floor + b * (1f - floor); }
                 target[l * 3] = r * wr; target[l * 3 + 1] = g * wg; target[l * 3 + 2] = b * wb;
             }
+        }
+    }
+
+    /// <summary>
+    /// Automatic brightness boost, like a camera's auto-exposure: when the whole screen is dark, every zone is lifted by
+    /// the same factor, so colours and the differences between zones stay the same. The lift follows a curve of the
+    /// brightest zone: the darker the scene the bigger the lift, but a darker scene still ends up darker than a bright one.
+    /// Black stays black and full brightness is unchanged. Lifts slowly and backs off quickly, so it doesn't pump.
+    /// </summary>
+    internal sealed class Exposure
+    {
+        float gain = 1f;
+
+        public float Gain { get { return gain; } }
+        /// <summary>True while the gain is still moving towards where the current scene wants it.</summary>
+        public bool Settling { get; private set; }
+
+        public static float MaxGain(int boost)
+        {
+            return boost == Config.BoostStrong ? 12f : (boost == Config.BoostNormal ? 6f : 1f);
+        }
+
+        /// <summary>The gain a scene with this peak settles at.</summary>
+        public static float Wanted(float peak, int boost)
+        {
+            float max = MaxGain(boost);
+            if (boost == Config.BoostOff) return 1f;
+            if (peak <= 0.0005f) return max;   // black: nothing to lift
+            double power = boost == Config.BoostStrong ? 0.3 : 0.5;   // brightest zone p becomes p^power
+            return (float)Math.Max(1.0, Math.Min(max, Math.Pow(peak, power - 1)));
+        }
+
+        public float Update(float peak, double dt, int boost)
+        {
+            float want = Wanted(peak, boost), max = MaxGain(boost);
+            double tau = want < gain ? 0.12 : 0.9;
+            gain += (float)((want - gain) * (1 - Math.Exp(-Math.Max(0, dt) / tau)));
+            if (gain > max) gain = max;
+            if (gain < 1f) gain = 1f;
+            Settling = Math.Abs(want - gain) > 0.01f * want;
+            return gain;
         }
     }
 }

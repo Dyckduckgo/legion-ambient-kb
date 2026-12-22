@@ -25,6 +25,7 @@
 - **Tiny.** About 2 MB of memory and about 3% of one CPU core while the screen changes. Near zero on a still screen.
 - **Works with everything on screen.** Games, video players, YouTube, Wallpaper Engine and HDR desktops.
 - **Smart colour.** Each of the 24 zones reads the part of the screen directly above it. Vivid colours win over grey, and movie letterbox bars are ignored.
+- **Visible in dark scenes too.** Dark mode, dark wallpapers and night scenes are lifted automatically, like a camera's auto-exposure, without changing their colours. Black stays black.
 - **Netflix and other protected video handled.** Windows blacks out copy-protected video for every screen-capture tool. The app notices, switches to reacting to the movie's sound (or a soft glow), and goes back to the screen by itself when the video is gone.
 - **Nothing to install.** A single small exe that lives in the tray. It builds with the C# compiler that ships inside Windows.
 - **Showcase mode.** A 65-second full-screen demo, made for presenting the project.
@@ -47,7 +48,8 @@ flowchart LR
 1. **Capture.** DXGI Desktop Duplication runs on the GPU that drives the panel: the Radeon 880M in Hybrid mode, the RTX in dGPU mode, picked automatically. HDR desktops are supported.
 2. **Shrink on the GPU.** A small shader averages the full frame down to a 128×80 grid in linear light. Only that 40 KB grid is copied to the CPU, never the full frame.
 3. **Map to zones.** The keyboard reports its 24 zones as a single row with exact physical positions, from 9 mm to 324 mm. Each zone takes the slice of the screen directly above it. Colourful pixels get extra weight so the light isn't muddy, and letterbox/pillarbox bars are ignored.
-4. **Output.** The colours go out as standard HID LampArray reports, the same protocol Windows Dynamic Lighting uses, with smoothing so they glide instead of flicker.
+4. **Boost dark scenes.** When the whole screen is dark, all zones are lifted by the same factor, so hues and the differences between zones stay the same. Darker scenes get a bigger lift but still end up darker than bright ones. A dark-mode page goes from about 3% to 17% LED brightness (34% on Strong), a dark wallpaper from about 13% to 35%; black and full brightness don't change.
+5. **Output.** The colours go out as standard HID LampArray reports, the same protocol Windows Dynamic Lighting uses, with smoothing so they glide instead of flicker.
 
 **When the screen can't be read.** Copy-protected video (Netflix, Prime Video, Disney+ and similar) appears black to every screen-capture tool, and Windows flags each frame where it did that. On those frames the app switches to the PC's sound, captured with WASAPI loopback (no microphone involved):
 - Left and right audio light the left and right of the keyboard.
@@ -87,6 +89,7 @@ A small rainbow keyboard icon appears in the system tray (it may be inside the `
 - **React to sound instead of screen**: the keyboard follows the PC's sound all the time, ignoring the screen.
 - **Copy-protected video (Netflix...)**: what to show while protected video is blacked out: **React to sound** (default), **Ambient glow** or **Go dark**. The first time it happens, a notification explains it.
 - **Brightness**: 100 / 75 / 50 / 25 / 10 %
+- **Boost dark scenes**: Off / Normal (default) / Strong. Try Strong if the keys look dim with dark mode or dark wallpapers.
 - **Smoothing**: Fast / Normal / Smooth
 - **Screen area**: whole screen, top half, middle band or bottom half
 - **Colour style**: Vivid (default) or Natural (exact average)
@@ -95,7 +98,7 @@ A small rainbow keyboard icon appears in the system tray (it may be inside the `
 - **Reconnect keyboard**, **Edit settings file**, **Open log**, **Windows Dynamic Lighting settings**
 - **Exit** hands the keyboard back to its own lighting.
 
-All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread`, `mirror`, `protectedVideo` (`sound` / `glow` / `dark`) and `soundOnly`.
+All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `boost` (`off` / `normal` / `strong`), `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread`, `mirror`, `protectedVideo` (`sound` / `glow` / `dark`) and `soundOnly`.
 
 <br clear="right">
 
@@ -181,7 +184,7 @@ This produces `bin\LegionAmbient.exe` and its `.exe.config`. If the app is runni
 
 - `LegionAmbient.exe --probe` makes no lighting changes. It writes `diagnostics.txt` and `diagnostics-grid.bmp`:
   - `diagnostics.txt` lists the keyboard zones and the Dynamic Lighting state.
-  - It records a 3-second screen capture test and the current zone colours.
+  - It records a 3-second screen capture test, the current zone colours with your settings, and how bright they are at each boost level.
   - It records a 3-second sound test: loudness, left/right, bass hits, warmth, and the colours sound mode would show.
   - `diagnostics-grid.bmp` is what the keyboard "sees" on screen.
 - `LegionAmbient.exe --test 20` cycles red, green, blue and white, runs a light from left to right, then shows a rainbow, for 20 s.
@@ -192,7 +195,7 @@ This produces `bin\LegionAmbient.exe` and its `.exe.config`. If the app is runni
 ```
 src\LampArray.cs        HID LampArray driver (layout discovered from the device and verified)
 src\ScreenCapture.cs    DXGI duplication + GPU downscale shader (SDR and HDR)
-src\ColorEngine.cs      screen grid -> 24 zone colours, black-bar detection, colour shaping
+src\ColorEngine.cs      screen grid -> 24 zone colours, black-bar detection, colour shaping, dark-scene boost
 src\Engine.cs           capture/colour/keyboard loop, smoothing, recovery, protected-video switch
 src\AudioMeter.cs       WASAPI loopback: loudness, left/right, bass/treble balance, bass hits
 src\SoundLight.cs       sound-reactive light and ambient glow
