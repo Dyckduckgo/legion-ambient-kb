@@ -10,15 +10,18 @@ namespace LegionAmbient
     /// Talks to a HID LampArray (usage page 0x59) directly: the standard protocol Windows Dynamic Lighting uses.
     /// Report IDs and byte offsets are discovered from the device's own HID descriptor, then cross-checked.
     /// </summary>
-    internal sealed class LampArrayDevice : IDisposable
+    internal sealed class LampArrayDevice : LightDevice
     {
         public string Path;
-        public ushort VendorId, ProductId;
-        public int LampCount;
         public uint Kind, MinUpdateIntervalUs, BoxWidth, BoxHeight, BoxDepth;
         public int[] PosX, PosY, PosZ;
         public byte[] RedLevels, GreenLevels, BlueLevels, IntensityLevels;
         public int LampsPerReport;
+
+        public override string Protocol { get { return "HID LampArray"; } }
+        public override bool UsesDynamicLighting { get { return true; } }
+        /// <summary>A packet carries only a few lamps, so a full update of a hundred of them takes about 35 ms.</summary>
+        public override int MaxFps { get { return LampCount > 64 ? 25 : 240; } }
 
         SafeFileHandle handle;
         IntPtr preparsed;
@@ -254,7 +257,30 @@ namespace LegionAmbient
 
             report = new byte[featureLen];
             groupDirty = new bool[(LampCount + LampsPerReport - 1) / LampsPerReport];
+            Arrange();
             return true;
+        }
+
+        /// <summary>Turns the reported lamp positions (micrometres) into keyboard fractions and finds out if there are key rows.</summary>
+        void Arrange()
+        {
+            X = LeftToRight();
+            Y = new float[LampCount]; W = new float[LampCount]; H = new float[LampCount];
+            int rows;
+            PerKey = RowsOf(PosY, out rows, Y) && LampCount >= 40;
+            for (int i = 0; i < LampCount; i++) { W[i] = PerKey ? 0.05f : 1f / LampCount; H[i] = 1f / rows; }
+        }
+
+        /// <summary>Groups lamps into rows (more than 5 mm apart). y = centre of the lamp's place, back row 0 to front row 1. False for a single row or two.</summary>
+        internal static bool RowsOf(int[] pos, out int rows, float[] y)
+        {
+            var sorted = (int[])pos.Clone();
+            Array.Sort(sorted);
+            rows = 1;
+            for (int i = 1; i < sorted.Length; i++) if (sorted[i] - sorted[i - 1] > 5000) rows++;
+            double span = sorted[sorted.Length - 1] - sorted[0], half = 0.5 / rows;
+            for (int i = 0; i < pos.Length; i++) y[i] = (float)(rows == 1 ? 0.5 : half + (pos[i] - sorted[0]) / span * (1 - 2 * half));
+            return rows >= 3;
         }
 
         bool Get(byte[] rep, ushort link, ushort usage, out uint value)
@@ -314,7 +340,7 @@ namespace LegionAmbient
 
         // ------------------------------------------------------------------ output
 
-        public bool SetAutonomous(bool on)
+        public override bool SetAutonomous(bool on)
         {
             if (handle == null || handle.IsInvalid) return false;
             Array.Clear(report, 0, report.Length);
@@ -330,7 +356,7 @@ namespace LegionAmbient
         }
 
         /// <summary>Sends RGB (3 bytes per lamp). If prev is given, only packets whose lamps changed are sent.</summary>
-        public bool Send(byte[] rgb, byte[] prev)
+        public override bool Send(byte[] rgb, byte[] prev)
         {
             if (handle == null || handle.IsInvalid) return false;
             int groups = groupDirty.Length;
@@ -371,8 +397,7 @@ namespace LegionAmbient
             return true;
         }
 
-        /// <summary>Horizontal position of each lamp as a 0..1 fraction of the keyboard width.</summary>
-        public float[] HorizontalFractions()
+        float[] LeftToRight()
         {
             var f = new float[LampCount];
             int min = int.MaxValue, max = int.MinValue;
@@ -388,7 +413,7 @@ namespace LegionAmbient
             return f;
         }
 
-        public string Describe()
+        public override string Describe()
         {
             var sb = new StringBuilder();
             sb.AppendFormat("LampArray VID {0:X4} PID {1:X4}, kind {2}, {3} lamps, box {4:0.0} x {5:0.0} mm, min update {6} us, {7} lamps/packet\r\n",
@@ -399,7 +424,7 @@ namespace LegionAmbient
             return sb.ToString();
         }
 
-        public void Dispose()
+        public override void Dispose()
         {
             if (preparsed != IntPtr.Zero) { HidD_FreePreparsedData(preparsed); preparsed = IntPtr.Zero; }
             if (handle != null) { handle.Dispose(); handle = null; }

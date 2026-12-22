@@ -17,6 +17,10 @@ namespace LegionAmbient
         public volatile string Status = "Starting";
         public volatile int MeasuredFps;
         public volatile bool KeyboardFound;
+        /// <summary>The keyboard found has individually lit keys.</summary>
+        public volatile bool PerKey;
+        /// <summary>The keyboard found needs Windows Dynamic Lighting to be on.</summary>
+        public volatile bool UsesDynamicLighting;
         public volatile bool ProtectedContent;
 
         public const int SourceScreen = 0, SourceSound = 1, SourceGlow = 2;
@@ -64,7 +68,7 @@ namespace LegionAmbient
 
         sealed class Output
         {
-            public LampArrayDevice Dev;
+            public LightDevice Dev;
             public ColorEngine Colors;
             public SoundLight Sound;
             public readonly Exposure Exposure = new Exposure();
@@ -88,8 +92,9 @@ namespace LegionAmbient
             bool gridReady = false;          // cap.Grid holds a real image
             Config lastCfg = null;
             int lastSource = SourceScreen;
-            string capError = "";
+            string capError = "", lastScan = "";
             bool lastAllLamps = cfg.AllLampArrays;
+            int lastDriver = cfg.Driver, maxFps = 240;
 
             try
             {
@@ -98,8 +103,11 @@ namespace LegionAmbient
                     Config c = cfg;
                     double now = clock.Elapsed.TotalSeconds;
 
-                    if (resetAll || c.AllLampArrays != lastAllLamps)
+                    if (resetAll || c.AllLampArrays != lastAllLamps || c.Driver != lastDriver)
                     {
+                        // A different protocol takes over: let the old one hand the keyboard back first.
+                        if (c.Driver != lastDriver) foreach (var o in outputs) Release(o);
+                        lastDriver = c.Driver;
                         resetAll = false; resetCapture = false;
                         lastAllLamps = c.AllLampArrays;
                         CloseOutputs(outputs, false);
@@ -135,10 +143,12 @@ namespace LegionAmbient
                         if (now < nextDevTry) { wake.WaitOne(TimeSpan.FromSeconds(Math.Min(2, nextDevTry - now))); continue; }
                         nextDevTry = now + 3;
                         var log = new StringBuilder();
-                        List<LampArrayDevice> devs;
-                        try { devs = LampArrayDevice.OpenAll(c.AllLampArrays, log); }
-                        catch (Exception ex) { devs = new List<LampArrayDevice>(); log.AppendLine("device scan failed: " + ex.Message); }
-                        if (log.Length > 0) Log.Write(log.ToString().TrimEnd());
+                        List<LightDevice> devs;
+                        try { devs = LightDevice.OpenAll(c.AllLampArrays, c.Driver, log); }
+                        catch (Exception ex) { devs = new List<LightDevice>(); log.AppendLine("device scan failed: " + ex.Message); }
+                        string scan = log.ToString().TrimEnd();
+                        if (scan.Length > 0 && scan != lastScan) Log.Write(scan); // retried every few seconds: say it once
+                        lastScan = scan;
                         if (devs.Count == 0)
                         {
                             KeyboardFound = false;
@@ -146,11 +156,13 @@ namespace LegionAmbient
                             continue;
                         }
                         if (!c.AllLampArrays && devs.Count > 1) { for (int i = 1; i < devs.Count; i++) devs[i].Dispose(); devs.RemoveRange(1, devs.Count - 1); }
+                        maxFps = 240;
                         foreach (var d in devs)
                         {
+                            maxFps = Math.Min(maxFps, d.MaxFps);
                             var o = new Output();
                             o.Dev = d;
-                            o.Colors = new ColorEngine(d.HorizontalFractions());
+                            o.Colors = new ColorEngine(d);
                             o.Sound = new SoundLight(d.HorizontalFractions());
                             o.Lin = new float[d.LampCount * 3];
                             o.Shaped = new float[d.LampCount * 3];
@@ -160,6 +172,8 @@ namespace LegionAmbient
                             outputs.Add(o);
                             Log.Write("Using " + d.Describe().Split('\n')[0].Trim());
                         }
+                        PerKey = devs[0].PerKey;
+                        UsesDynamicLighting = devs[0].UsesDynamicLighting;
                         KeyboardFound = true;
                         haveTarget = false;
                     }
@@ -212,7 +226,7 @@ namespace LegionAmbient
                     if (deviceLost) { Log.Write("Keyboard stopped responding; reconnecting"); CloseOutputs(outputs, false); nextDevTry = now + 1; continue; }
 
                     // ---------------- pacing
-                    double interval = 1.0 / c.Fps;
+                    double interval = 1.0 / Math.Min(c.Fps, maxFps);
                     double wait = lastFrame + interval - now;
                     if (wait > 0.0005) { timer.Sleep(wait); now = clock.Elapsed.TotalSeconds; }
 
@@ -291,7 +305,7 @@ namespace LegionAmbient
                             foreach (var o in outputs)
                             {
                                 o.Colors.Compute(cap.Grid, cap.GridW, cap.GridH, c, now, o.Lin);
-                                o.Peak = ColorEngine.Curve(o.Lin, c, o.Shaped);
+                                o.Peak = o.Colors.SceneLevel(o.Shaped, ColorEngine.Curve(o.Lin, c, o.Shaped), c);
                             }
                         // Brightness boost: re-applied on every new image, and every frame while it is still settling.
                         if (recompute || (haveTarget && exposureSettling))

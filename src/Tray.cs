@@ -11,7 +11,7 @@ namespace LegionAmbient
     internal sealed class TrayApp
     {
         const uint WM_TRAY = Native.WM_APP + 1;
-        const int ID_PAUSE = 100, ID_EXIT = 101, ID_SETTINGS = 102, ID_AUTOSTART = 103, ID_DYNLIGHT = 104, ID_RECONNECT = 105, ID_LOG = 106, ID_SHOWCASE = 107, ID_SOUNDONLY = 108;
+        const int ID_PAUSE = 100, ID_EXIT = 101, ID_SETTINGS = 102, ID_AUTOSTART = 103, ID_DYNLIGHT = 104, ID_RECONNECT = 105, ID_LOG = 106, ID_SHOWCASE = 107, ID_SOUNDONLY = 108, ID_EACHKEY = 109, ID_REPORT = 110;
         const int ID_BRIGHT = 200, ID_SMOOTH = 300, ID_REGION = 400, ID_STYLE = 500, ID_FPS = 600, ID_PROTECTED = 700, ID_BOOST = 800;
         static readonly string[] ProtectedNames = { "React to sound", "Ambient glow", "Go dark" };
         static readonly string[] BoostNames = { "Off", "Normal", "Strong" };
@@ -37,7 +37,8 @@ namespace LegionAmbient
         string lastProblem = "";
         bool showcaseActive;      // the showcase window owns the keyboard; live sync is held paused
         Process showcaseProc;
-        bool protectedNoticeShown;
+        bool protectedNoticeShown, notFoundNoticeShown;
+        int notFoundChecks;
 
         public TrayApp(Engine engine, Config cfg)
         {
@@ -233,6 +234,7 @@ namespace LegionAmbient
                 Item(mStyle, ID_STYLE + 0, "Vivid", vivid, true);
                 Item(mStyle, ID_STYLE + 1, "Natural (exact average)", !vivid, true);
                 Native.AppendMenu(menu, Native.MF_POPUP, mStyle, "Colour style");
+                if (engine.PerKey) Item(menu, ID_EACHKEY, "Each key shows its own spot on screen", cfg.EachKey, false);
 
                 for (int i = 0; i < FpsChoices.Length; i++) Item(mFps, ID_FPS + i, FpsChoices[i] + " fps", cfg.Fps == FpsChoices[i], true);
                 Native.AppendMenu(menu, Native.MF_POPUP, mFps, "Update rate");
@@ -242,6 +244,7 @@ namespace LegionAmbient
                 Item(menu, ID_RECONNECT, "Reconnect keyboard", false, false);
                 Item(menu, ID_SETTINGS, "Edit settings file", false, false);
                 Item(menu, ID_LOG, "Open log", false, false);
+                Item(menu, ID_REPORT, "Create support report", false, false);
                 Item(menu, ID_DYNLIGHT, "Windows Dynamic Lighting settings", false, false);
                 Native.AppendMenu(menu, Native.MF_SEPARATOR, IntPtr.Zero, null);
                 Item(menu, ID_EXIT, "Exit", false, false);
@@ -276,6 +279,12 @@ namespace LegionAmbient
                 case ID_SOUNDONLY:
                     c.SoundOnly = !c.SoundOnly;
                     break;
+                case ID_EACHKEY:
+                    c.EachKey = !c.EachKey;
+                    break;
+                case ID_REPORT:
+                    if (RunSelf("--report")) Balloon("Creating a support report", "This takes about 10 seconds. The report then opens in Notepad.", false);
+                    return;
                 case ID_AUTOSTART:
                     SetAutostart(!IsAutostart());
                     return;
@@ -323,11 +332,21 @@ namespace LegionAmbient
 
         void CheckLightingSetup()
         {
+            if (cfg.Paused || showcaseActive) return;
+            if (!engine.KeyboardFound)
+            {
+                // Checked every 5 s: say something once it is clear that this is not just a slow start.
+                if (++notFoundChecks < 4 || notFoundNoticeShown) return;
+                notFoundNoticeShown = true;
+                Balloon("Keyboard lighting not found", "The app doesn't recognise this keyboard's lighting. Right-click the tray icon > Create support report, and send it to the developer.", true);
+                return;
+            }
+            notFoundChecks = 0;
             string title;
-            string problem = DynamicLighting.Problem(out title) ?? "";
+            string problem = (engine.UsesDynamicLighting ? DynamicLighting.Problem(out title) : OtherLighting.Problem(out title)) ?? "";
             if (problem == lastProblem) return;
             lastProblem = problem;
-            if (problem.Length == 0) { Log.Write("Dynamic Lighting setup OK"); return; }
+            if (problem.Length == 0) { Log.Write("Lighting setup OK"); return; }
             Log.Write("Lighting setup problem: " + problem);
             if (!cfg.Paused) Balloon(title, problem, true);
         }
@@ -356,15 +375,21 @@ namespace LegionAmbient
 
         void StartShowcase()
         {
-            if (showcaseActive) return;
+            if (!showcaseActive) RunSelf("--showcase");
+        }
+
+        /// <summary>Starts a second copy of the app for a one-off job.</summary>
+        static bool RunSelf(string option)
+        {
             try
             {
-                var psi = new ProcessStartInfo(AppPaths.ExePath, "--showcase");
+                var psi = new ProcessStartInfo(AppPaths.ExePath, option);
                 psi.UseShellExecute = false;
                 psi.WorkingDirectory = AppPaths.Dir;
                 using (Process.Start(psi)) { }
+                return true;
             }
-            catch (Exception ex) { Log.Write("could not start the showcase: " + ex.Message); }
+            catch (Exception ex) { Log.Write("could not start " + option + ": " + ex.Message); return false; }
         }
 
         /// <summary>The showcase process asks for the keyboard: pause live sync and wait until the engine has let go.</summary>

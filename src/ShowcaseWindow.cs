@@ -54,6 +54,10 @@ namespace LegionAmbient
         readonly byte[] colors, shown;
         readonly SolidColorBrush[] zone;  // one brush per lamp, shared by every key it lights
         readonly GradientStop[] glowStops, bandStopsA, bandStopsB;
+        readonly bool perKey;
+        readonly float[] rowOf;           // per-key: position of each lamp from back (0) to front (1)
+        readonly int columns;
+        readonly int[] columnSum;         // r, g, b, count per column
         readonly LinearGradientBrush glowBrush, bandBrush;
         LinearGradientBrush keyFill;
 
@@ -89,27 +93,34 @@ namespace LegionAmbient
             colors = new byte[n * 3];
             shown = new byte[n * 3];
 
+            // The soft lights are drawn as columns from left to right: one per zone, or 24 averaged ones for a per-key keyboard.
+            perKey = director.PerKey;
+            rowOf = director.Rows;
+            columns = perKey ? 24 : n;
             var order = new int[n];
             for (int i = 0; i < n; i++) order[i] = i;
             Array.Sort((float[])frac.Clone(), order);
             slot = new int[n];
-            for (int k = 0; k < n; k++) slot[order[k]] = k;
+            for (int k = 0; k < n; k++) slot[order[k]] = perKey ? Math.Min(columns - 1, (int)(frac[order[k]] * columns)) : k;
+            var at = new double[columns];
+            for (int k = 0; k < columns; k++) at[k] = perKey ? (k + 0.5) / columns : frac[order[k]];
+            columnSum = new int[columns * 4];
 
             zone = new SolidColorBrush[n];
             for (int i = 0; i < n; i++) zone[i] = new SolidColorBrush(Colors.Black);
 
             // Soft light: one gradient stop at every lamp's position (also exactly how screen columns map to lamps).
             glowBrush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-            glowStops = new GradientStop[n];
+            glowStops = new GradientStop[columns];
             // Backlight under the keys: each zone solid across its own slice, blending only near the borders.
             bandBrush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
-            bandStopsA = new GradientStop[n];
-            bandStopsB = new GradientStop[n];
-            for (int k = 0; k < n; k++)
+            bandStopsA = new GradientStop[columns];
+            bandStopsB = new GradientStop[columns];
+            for (int k = 0; k < columns; k++)
             {
-                double f = frac[order[k]];
-                double s = k == 0 ? 0 : (frac[order[k - 1]] + f) / 2;
-                double e = k == n - 1 ? 1 : (f + frac[order[k + 1]]) / 2;
+                double f = at[k];
+                double s = k == 0 ? 0 : (at[k - 1] + f) / 2;
+                double e = k == columns - 1 ? 1 : (f + at[k + 1]) / 2;
                 glowStops[k] = new GradientStop(Colors.Black, f);
                 glowBrush.GradientStops.Add(glowStops[k]);
                 bandStopsA[k] = new GradientStop(Colors.Black, s + 0.2 * (e - s));
@@ -339,7 +350,7 @@ namespace LegionAmbient
             bodyFill.Freeze();
             c.Children.Add(new Border { Width = w, Height = h, CornerRadius = new CornerRadius(0.32 * U), Background = bodyFill, BorderBrush = Solid(Rgb(0x2C, 0x30, 0x39)), BorderThickness = new Thickness(2) });
 
-            var light = new Rectangle { Width = (KeysW + 0.1) * U, Height = (KeysH + 0.1) * U, Fill = bandBrush, RadiusX = 0.12 * U, RadiusY = 0.12 * U, Opacity = 0.9 };
+            var light = new Rectangle { Width = (KeysW + 0.1) * U, Height = (KeysH + 0.1) * U, Fill = bandBrush, RadiusX = 0.12 * U, RadiusY = 0.12 * U, Opacity = perKey ? 0.3 : 0.9 };
             Canvas.SetLeft(light, (Pad - 0.05) * U);
             Canvas.SetTop(light, (Pad - 0.05) * U);
             c.Children.Add(light);
@@ -386,12 +397,12 @@ namespace LegionAmbient
 
         void AddKey(Canvas c, string label, double x, double y, double w, double h)
         {
-            SolidColorBrush light = zone[ZoneAt((x + w / 2) / KeysW)];
+            SolidColorBrush light = zone[ZoneAt((x + w / 2) / KeysW, (y + h / 2) / KeysH)];
             var g = new Grid { Width = (w - 0.1) * U, Height = (h - 0.1) * U };
             Canvas.SetLeft(g, (Pad + x + 0.05) * U);
             Canvas.SetTop(g, (Pad + y + 0.05) * U);
             g.Children.Add(new Rectangle { RadiusX = 0.1 * U, RadiusY = 0.1 * U, Fill = keyFill });
-            g.Children.Add(new Rectangle { RadiusX = 0.1 * U, RadiusY = 0.1 * U, Fill = light, Opacity = 0.14 });
+            g.Children.Add(new Rectangle { RadiusX = 0.1 * U, RadiusY = 0.1 * U, Fill = light, Opacity = perKey ? 0.5 : 0.14 });
             if (label.Length > 0)
             {
                 double size = label.Length == 1 ? 0.3 * U : (label.Length <= 3 ? 0.21 * U : 0.18 * U);
@@ -405,10 +416,15 @@ namespace LegionAmbient
             c.Children.Add(g);
         }
 
-        int ZoneAt(double f)
+        int ZoneAt(double f, double row)
         {
             int best = 0;
-            for (int i = 1; i < n; i++) if (Math.Abs(frac[i] - f) < Math.Abs(frac[best] - f)) best = i;
+            double nearest = double.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                double dx = (frac[i] - f) * KeysW, dy = perKey ? (rowOf[i] - row) * KeysH : 0, d = dx * dx + dy * dy;
+                if (d < nearest) { nearest = d; best = i; }
+            }
             return best;
         }
 
@@ -461,6 +477,7 @@ namespace LegionAmbient
 
             // the colours the light thread just sent to the keyboard
             director.CopyColors(colors);
+            bool changed = firstFrame;
             for (int i = 0; i < n; i++)
             {
                 int o = i * 3;
@@ -468,10 +485,22 @@ namespace LegionAmbient
                 shown[o] = colors[o]; shown[o + 1] = colors[o + 1]; shown[o + 2] = colors[o + 2];
                 Color col = Color.FromRgb(colors[o], colors[o + 1], colors[o + 2]);
                 zone[i].Color = col;
-                int k = slot[i];
-                glowStops[k].Color = col;
-                bandStopsA[k].Color = col;
-                bandStopsB[k].Color = col;
+                changed = true;
+                if (!perKey) SetColumn(slot[i], col);
+            }
+            if (perKey && changed)
+            {
+                Array.Clear(columnSum, 0, columnSum.Length);
+                for (int i = 0; i < n; i++)
+                {
+                    int s = slot[i] * 4, o = i * 3;
+                    columnSum[s] += colors[o]; columnSum[s + 1] += colors[o + 1]; columnSum[s + 2] += colors[o + 2]; columnSum[s + 3]++;
+                }
+                for (int k = 0; k < columns; k++)
+                {
+                    int s = k * 4, c = Math.Max(1, columnSum[s + 3]);
+                    SetColumn(k, Rgb(columnSum[s] / c, columnSum[s + 1] / c, columnSum[s + 2] / c));
+                }
             }
             firstFrame = false;
 
@@ -482,7 +511,7 @@ namespace LegionAmbient
             {
                 textPanel.Opacity = ShowEffects.Smooth(0, 0.5, local) * (1 - ShowEffects.Smooth(a.Duration - 0.35, a.Duration, local));
                 textShift.Y = 18 * (1 - ShowEffects.EaseOut(ShowEffects.Clamp(local / 0.7)));
-                string d = ShowEffects.Detail(act, local, n);
+                string d = ShowEffects.Detail(act, local, n, perKey ? "light" : "zone");
                 if (d != lastDetail) { actDetail.Text = d; lastDetail = d; }
             }
 
@@ -501,6 +530,13 @@ namespace LegionAmbient
             if (!cursorHidden && tick - lastMouseTick > 1500) { Cursor = Cursors.None; cursorHidden = true; }
         }
 
+        void SetColumn(int k, Color col)
+        {
+            glowStops[k].Color = col;
+            bandStopsA[k].Color = col;
+            bandStopsB[k].Color = col;
+        }
+
         void EnterAct(int act)
         {
             lastAct = act;
@@ -508,15 +544,15 @@ namespace LegionAmbient
             lastDetail = null;
             ShowAct a = ShowTimeline.Acts[act];
             actIndex.Text = (act + 1).ToString("00") + "  /  " + ShowTimeline.Acts.Length.ToString("00");
-            actTitle.Text = a.Title.Replace("24", n.ToString());
-            actSub.Text = a.Subtitle.Replace("24", n.ToString());
+            actTitle.Text = director.Fit(a.Title);
+            actSub.Text = director.Fit(a.Subtitle);
             Visibility live = a.Live ? Visibility.Visible : Visibility.Collapsed;
             Visibility notLive = a.Live ? Visibility.Collapsed : Visibility.Visible;
             textPanel.Visibility = notLive;
             stageGlow.Visibility = notLive;
             scene.Visibility = live;
             livePill.Visibility = live;
-            statLabel[2].Text = a.Live ? "SCREEN \u2192 KEYS" : "ZONES";
+            statLabel[2].Text = a.Live ? "SCREEN \u2192 KEYS" : perKey ? "LIGHTS" : "ZONES";
             for (int j = 0; j < stepLabel.Length; j++) stepLabel[j].Foreground = j == act ? White : (j < act ? Grey : Dim);
             UpdateStats(a.Live);
         }

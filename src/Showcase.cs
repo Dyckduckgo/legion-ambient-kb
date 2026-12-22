@@ -39,7 +39,8 @@ namespace LegionAmbient
                 try
                 {
                     var log = new StringBuilder();
-                    List<LampArrayDevice> devs = LampArrayDevice.OpenAll(false, log);
+                    Config user = Config.Load(AppPaths.ConfigFile);
+                    List<LightDevice> devs = LightDevice.OpenAll(false, user.Driver, log);
                     if (log.Length > 0) Log.Write(log.ToString().TrimEnd());
                     if (devs.Count == 0)
                     {
@@ -50,7 +51,7 @@ namespace LegionAmbient
                     for (int i = 1; i < devs.Count; i++) devs[i].Dispose();
 
                     var clock = new ShowClock();
-                    director = new ShowDirector(devs[0], clock, ShowDirector.LiveConfig(Config.Load(AppPaths.ConfigFile)));
+                    director = new ShowDirector(devs[0], clock, ShowDirector.LiveConfig(user));
                     director.Start();
                     ShowcaseUi.Run(director, clock);
                     return 0;
@@ -201,7 +202,9 @@ namespace LegionAmbient
     /// <summary>The scripted lighting effects. Each lamp is computed from its physical position (0 = left, 1 = right).</summary>
     internal sealed class ShowEffects
     {
-        public const double ZoneStart = 0.2, ZoneStep = 0.11;
+        public const double ZoneStart = 0.2;
+        /// <summary>Seconds between one zone switching on and the next; however many there are, they take 2.6 s together.</summary>
+        static double ZoneStep(int lamps) { return 2.64 / Math.Max(1, lamps); }
         static readonly double[,] Primaries = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 1, 1, 1 } };
         static readonly string[] PrimaryNames =
         {
@@ -255,14 +258,14 @@ namespace LegionAmbient
         }
 
         /// <summary>A small live caption under the act title.</summary>
-        public static string Detail(int act, double t, int lamps)
+        public static string Detail(int act, double t, int lamps, string noun)
         {
             if (act == ShowTimeline.Zones)
             {
-                int k = (int)Math.Floor((t - ZoneStart) / ZoneStep) + 1;
+                int k = (int)Math.Floor((t - ZoneStart) / ZoneStep(lamps)) + 1;
                 if (k <= 0) return "";
-                if (k < lamps) return "zone " + k.ToString("00") + " / " + lamps;
-                return "all " + lamps + " zones lit";
+                if (k < lamps) return noun + " " + k.ToString("00") + " / " + lamps;
+                return "all " + lamps + " " + noun + "s lit";
             }
             if (act == ShowTimeline.Colour) return PrimaryNames[Math.Min(3, (int)(t / 1.5))];
             return "";
@@ -288,13 +291,13 @@ namespace LegionAmbient
         void Zone(int i, double x, double t, out double r, out double g, out double b)
         {
             // zones switch on one at a time, left to right, each with its own hue and a white flash
-            double a = t - (ZoneStart + rank[i] * ZoneStep);
+            double a = t - (ZoneStart + rank[i] * ZoneStep(n));
             if (a < 0) { r = g = b = 0.015; return; }
             double hr, hg, hb;
             Hsv(330.0 * rank[i] / Math.Max(1, n - 1), 1, 1, out hr, out hg, out hb);
             double flash = Math.Exp(-a / 0.12) * 0.75;
             double on = Clamp(a / 0.05);
-            double allOn = ZoneStart + n * ZoneStep + 0.3;
+            double allOn = ZoneStart + n * ZoneStep(n) + 0.3;
             double amp = 0.15 * Smooth(allOn, allOn + 0.6, t);
             double level = on * (1 - amp * (0.5 + 0.5 * Math.Sin(2 * Math.PI * ((t - allOn) * 0.7 - x))));
             r = (hr + (1 - hr) * flash) * level;
@@ -382,7 +385,7 @@ namespace LegionAmbient
     /// </summary>
     internal sealed class ShowDirector
     {
-        readonly LampArrayDevice dev;
+        readonly LightDevice dev;
         readonly ShowClock clock;
         readonly Config cfg;
         readonly int n;
@@ -423,7 +426,22 @@ namespace LegionAmbient
         public int LampCount { get { return n; } }
         public float[] Fractions { get { return (float[])fractions.Clone(); } }
 
-        public ShowDirector(LampArrayDevice device, ShowClock clock, Config liveConfig)
+        public bool PerKey { get { return dev.PerKey; } }
+        public float[] Rows { get { return (float[])dev.Y.Clone(); } }
+        int FrameRate { get { return Math.Min(60, dev.MaxFps); } }
+
+        /// <summary>The script is written for a 24-zone LampArray keyboard; this fits a line to the one we have.</summary>
+        public string Fit(string line)
+        {
+            line = line.Replace("24 independent zones", n + (PerKey ? " independent lights" : " independent zones"))
+                       .Replace("24-zone", PerKey ? "per-key" : n + "-zone")
+                       .Replace("Up to 60", "Up to " + FrameRate);
+            if (!dev.UsesDynamicLighting) line = line.Replace(" through the standard HID LampArray protocol", "");
+            if (PerKey) line = line.Replace("Every zone", "Every key").Replace("every zone", "every key").Replace("zone by zone", "key by key");
+            return line;
+        }
+
+        public ShowDirector(LightDevice device, ShowClock clock, Config liveConfig)
         {
             dev = device;
             this.clock = clock;
@@ -436,7 +454,7 @@ namespace LegionAmbient
             for (int i = 0; i < n; i++) xs[i] = hi > lo ? (fractions[i] - lo) / (hi - lo) : (i + 0.5f) / n;
             effects = new ShowEffects(xs);
             shared = new byte[n * 3];
-            DeviceText = string.Format("Keyboard {0:X4}:{1:X4}  \u00B7  HID LampArray  \u00B7  {2} zones", dev.VendorId, dev.ProductId, n);
+            DeviceText = string.Format("Keyboard {0:X4}:{1:X4}  \u00B7  {2}  \u00B7  {3} {4}", dev.VendorId, dev.ProductId, dev.Protocol, n, PerKey ? "lights" : "zones");
         }
 
         /// <summary>The user's colour settings, but sampling only the showcase stage and at full brightness.</summary>
@@ -477,7 +495,7 @@ namespace LegionAmbient
 
         void Run()
         {
-            const double Frame = 1.0 / 60;
+            double Frame = 1.0 / FrameRate;
             var timer = new PreciseTimer();
             var sw = Stopwatch.StartNew();
             int len = n * 3;
@@ -520,7 +538,7 @@ namespace LegionAmbient
                         try { ok = cap.Init(cfg.Monitor, cfg.GridWidth, out err); }
                         catch (Exception ex) { ok = false; err = ex.Message; }
                         Slow("starting screen capture", t0, sw);
-                        if (ok) { colors = new ColorEngine(fractions); CaptureLive = true; }
+                        if (ok) { colors = new ColorEngine(dev); CaptureLive = true; }
                         else { cap.Dispose(); cap = null; CaptureLive = false; nextCapTry = now + 0.5; Log.Write("showcase capture unavailable: " + err); }
                         now = sw.Elapsed.TotalSeconds;
                     }
@@ -552,7 +570,7 @@ namespace LegionAmbient
                         if (got > 0 && cap != null)
                         {
                             colors.Compute(cap.Grid, cap.GridW, cap.GridH, cfg, now, lin);
-                            peak = ColorEngine.Curve(lin, cfg, shaped);
+                            peak = colors.SceneLevel(shaped, ColorEngine.Curve(lin, cfg, shaped), cfg);
                             haveTarget = true;
                             framePresent = cap.LastPresentQpc;
                         }

@@ -38,6 +38,28 @@
 | One full keyboard update (all 24 zones) | ~8 ms |
 | Screen → keys (frame on screen to keyboard written) | ~15 ms |
 
+## Supported keyboards
+
+The app finds out by itself which kind of keyboard the laptop has.
+
+| Keyboard | Laptops | Status |
+|---|---|---|
+| **24-zone** | Legion 5 / Pro 5 and similar, 2025 and newer | Tested on the Legion 5 Gen 11; reported working on the Legion Pro 5 Gen 10 |
+| **Per-key**, newer | 2025 and newer | **Beta**, not tested on a real one yet |
+| **Per-key**, older ("Spectrum") | Mostly Legion 7 / Pro 7 up to 2024 | **Beta**, not tested on a real one yet |
+| **4-zone** | Many Legion 5 / 5 Pro, LOQ and IdeaPad Gaming models, 2020 to 2024 | **Beta**, not tested on a real one yet |
+| White backlight only | | Not possible: there is no colour to control |
+
+On a per-key keyboard, every key shows the colour of its own spot on screen: the back row is the top of the picture and the space bar the bottom. Untick **Each key shows its own spot on screen** in the tray menu for whole columns instead.
+
+**Can you test a beta keyboard?** Run the app, watch a colourful video, and right-click the tray icon > **Create support report**. Post the report in an [issue](https://github.com/Dyckduckgo/legion-ambient-kb/issues) with a few words on how it looked. The report lists the laptop model, its lighting channels, the settings and the last log lines. It contains no names, file paths, serial numbers or screenshots.
+
+For the older per-key and 4-zone keyboards:
+- The Dynamic Lighting setup below is not needed.
+- Close Lenovo Vantage, Legion Zone and Lenovo Legion Toolkit if the keys flicker or stop following the screen, because those apps set the same lights.
+- Colours are sent up to 30 times a second.
+- A 4-zone keyboard may not return to its own effect when the app exits. It then stays dim white; set your effect again with **Fn + Space** or Lenovo's app.
+
 ## How it works
 
 ```mermaid
@@ -61,7 +83,7 @@ About 1.5 seconds after the protected video is gone, the app goes back to screen
 
 ## Setup
 
-### 1. One-time Windows setting (required)
+### 1. One-time Windows setting (required for 2025 and newer laptops)
 
 The keyboard firmware only shows these colours while **Dynamic Lighting is on**, and Legion Space's own lighting service must not be streaming over them.
 
@@ -94,11 +116,13 @@ A small rainbow keyboard icon appears in the system tray (it may be inside the `
 - **Screen area**: whole screen, top half, middle band or bottom half
 - **Colour style**: Vivid (default) or Natural (exact average)
 - **Update rate**: 30 / 60 / 120 fps
+- **Each key shows its own spot on screen**: only on per-key keyboards (see [Supported keyboards](#supported-keyboards)).
 - **Start with Windows**
+- **Create support report**: a text file for getting a keyboard supported or fixed. It opens in Notepad; you decide whether to send it.
 - **Reconnect keyboard**, **Edit settings file**, **Open log**, **Windows Dynamic Lighting settings**
 - **Exit** hands the keyboard back to its own lighting.
 
-All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `boost` (`off` / `normal` / `strong`), `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread`, `mirror`, `protectedVideo` (`sound` / `glow` / `dark`) and `soundOnly`.
+All options live in `bin\LegionAmbient.ini`, which is commented. Edits apply within about 2 seconds, with no restart. Extras there: `boost` (`off` / `normal` / `strong`), `gamma`, `saturation`, `whiteBalance`, `minBrightness` (keeps keys faintly lit on black scenes), `spread`, `mirror`, `eachKey`, `protectedVideo` (`sound` / `glow` / `dark`), `soundOnly`, and `keyboard` (`auto` / `lamparray` / `perkey` / `4zone`) in case a keyboard is detected wrongly.
 
 <br clear="right">
 
@@ -193,7 +217,10 @@ This produces `bin\LegionAmbient.exe` and its `.exe.config`. If the app is runni
 ## Project layout
 
 ```
-src\LampArray.cs        HID LampArray driver (layout discovered from the device and verified)
+src\LightDevice.cs      what every kind of keyboard has in common, and which one to use
+src\LampArray.cs        HID LampArray driver, 2025 and newer (layout discovered from the device and verified)
+src\PerKeyDevice.cs     older per-key keyboards (Lenovo Spectrum protocol)
+src\FourZoneDevice.cs   4-zone keyboards
 src\ScreenCapture.cs    DXGI duplication + GPU downscale shader (SDR and HDR)
 src\ColorEngine.cs      screen grid -> 24 zone colours, black-bar detection, colour shaping, dark-scene boost
 src\Engine.cs           capture/colour/keyboard loop, smoothing, recovery, protected-video switch
@@ -206,6 +233,10 @@ src\Showcase.cs         showcase timeline, keyboard effects and the 60 Hz light 
 src\ShowcaseWindow.cs   showcase window (WPF): stage, live test scenes, keyboard mirror, stats
 docs\images\            screenshots used in this README
 ```
+
+## Credits
+
+The older keyboards' protocols were worked out by the people behind [Lenovo Legion Toolkit](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit), [L5P-Keyboard-RGB](https://github.com/4JX/L5P-Keyboard-RGB) and [LegionDynamicLighting](https://github.com/hemiipatu/LegionDynamicLighting). This app contains none of their code, only its own implementation of what they documented.
 
 ## License
 

@@ -4,7 +4,8 @@ namespace LegionAmbient
 {
     /// <summary>
     /// Turns the downscaled screen grid into one colour per lamp.
-    /// Each lamp owns the vertical screen slice that lines up with its physical position on the keyboard.
+    /// Zone keyboards: each lamp owns the vertical screen slice that lines up with its physical position on the keyboard.
+    /// Per-key keyboards: the keyboard is laid over the screen and each key takes the colour of its own spot.
     /// </summary>
     internal sealed class ColorEngine
     {
@@ -14,16 +15,35 @@ namespace LegionAmbient
         readonly float[] fStart, fEnd;   // horizontal slice of each lamp, 0..1
         readonly int[] sortedOrder;      // lamps sorted left -> right (for spread)
         readonly bool singleRow;
+        readonly bool perKey;
+        readonly float[] left2, right2, top2, bottom2;   // per-key: each lamp's own screen area, 0..1
         readonly float[] tmp;
 
         int[] rowMax = new int[0], colMax = new int[0];
+        float[] levels;
 
         // black bar detection state
         int barTop, barLeft, pendTop = -1, pendLeft = -1;
         double pendTopSince, pendLeftSince;
 
-        public ColorEngine(float[] fractions)
+        public ColorEngine(LightDevice d) : this(d.X, d.PerKey)
         {
+            if (!perKey) return;
+            left2 = new float[lamps]; right2 = new float[lamps]; top2 = new float[lamps]; bottom2 = new float[lamps];
+            for (int i = 0; i < lamps; i++)
+            {
+                // Never sample too small a spot, or single pixels of text and noise make keys sparkle.
+                float hw = Math.Max(d.W[i], 0.05f) / 2, hh = Math.Max(d.H[i], 0.125f) / 2;
+                left2[i] = Math.Max(0f, d.X[i] - hw); right2[i] = Math.Min(1f, d.X[i] + hw);
+                top2[i] = Math.Max(0f, d.Y[i] - hh); bottom2[i] = Math.Min(1f, d.Y[i] + hh);
+            }
+        }
+
+        public ColorEngine(float[] fractions) : this(fractions, false) { }
+
+        ColorEngine(float[] fractions, bool perKey)
+        {
+            this.perKey = perKey;
             lamps = fractions.Length;
             fStart = new float[lamps]; fEnd = new float[lamps];
             tmp = new float[lamps * 3];
@@ -40,6 +60,11 @@ namespace LegionAmbient
                 for (int j = 0; j < u; j++) if (Math.Abs(uniq[j] - fractions[i]) <= 1e-4f) { k = j; break; }
                 fStart[i] = k == 0 ? 0f : (uniq[k - 1] + uniq[k]) * 0.5f;
                 fEnd[i] = k == u - 1 ? 1f : (uniq[k] + uniq[k + 1]) * 0.5f;
+                if (perKey)
+                {
+                    // Staggered key rows give many nearly equal positions, so neighbour borders would be hair-thin slices.
+                    fStart[i] = Math.Max(0f, fractions[i] - 1f / 48); fEnd[i] = Math.Min(1f, fractions[i] + 1f / 48);
+                }
             }
             sortedOrder = new int[lamps];
             for (int i = 0; i < lamps; i++) sortedOrder[i] = i;
@@ -78,11 +103,20 @@ namespace LegionAmbient
 
             float vivid = (float)cfg.VividWeight;
             const float inv255 = 1f / 255f;
+            bool spots = perKey && cfg.EachKey;
+            float[] from = spots ? left2 : fStart, to = spots ? right2 : fEnd;
+            int r0 = y0, r1 = y1;
 
             for (int l = 0; l < lamps; l++)
             {
-                float fs = cfg.Mirror ? 1f - fEnd[l] : fStart[l];
-                float fe = cfg.Mirror ? 1f - fStart[l] : fEnd[l];
+                if (spots)
+                {
+                    y0 = r0 + (int)Math.Floor(top2[l] * (r1 - r0) + 0.5f);
+                    y1 = r0 + (int)Math.Floor(bottom2[l] * (r1 - r0) + 0.5f);
+                    if (y1 <= y0) { y1 = Math.Min(r1, y0 + 1); y0 = y1 - 1; }
+                }
+                float fs = cfg.Mirror ? 1f - to[l] : from[l];
+                float fe = cfg.Mirror ? 1f - from[l] : to[l];
                 int c0 = left + (int)Math.Floor(fs * contentW + 0.5f);
                 int c1 = left + (int)Math.Floor(fe * contentW + 0.5f);
                 if (c0 < left) c0 = left;
@@ -229,6 +263,19 @@ namespace LegionAmbient
                 if (m > peak) peak = m;
             }
             return peak;
+        }
+
+        /// <summary>
+        /// How bright the scene is for the brightness boost: the brightest zone. With every key on its own spot, one small bright
+        /// thing would hold the whole keyboard back, so there it is the level that only the brightest 15% of the lights exceed.
+        /// </summary>
+        public float SceneLevel(float[] shaped, float brightest, Config cfg)
+        {
+            if (!perKey || !cfg.EachKey) return brightest;
+            if (levels == null) levels = new float[lamps];
+            for (int l = 0; l < lamps; l++) levels[l] = Math.Max(shaped[l * 3], Math.Max(shaped[l * 3 + 1], shaped[l * 3 + 2]));
+            Array.Sort(levels);
+            return levels[(int)(0.85 * (lamps - 1))];
         }
 
         /// <summary>Exposure gain (keeping each colour's hue when it would clip), brightness, minimum brightness, white balance.</summary>

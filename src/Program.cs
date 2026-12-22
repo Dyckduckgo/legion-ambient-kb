@@ -10,11 +10,16 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Legion Ambient Keyboard")]
 [assembly: System.Reflection.AssemblyProduct("Legion Ambient Keyboard")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 namespace LegionAmbient
 {
+    internal static class App
+    {
+        public const string Version = "1.3.0-beta1";
+    }
+
     internal static class AppPaths
     {
         public static string ExePath, Dir, ConfigFile, LogFile;
@@ -84,7 +89,8 @@ namespace LegionAmbient
             try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
             AppPaths.Init();
             string mode = args.Length > 0 ? args[0].ToLowerInvariant() : "";
-            if (mode == "--probe") return Diagnostics.Probe();
+            if (mode == "--probe") return Diagnostics.Probe(false);
+            if (mode == "--report") return Diagnostics.Probe(true);
             if (mode == "--test") return Diagnostics.Test(args.Length > 1 ? Math.Max(0, int.Parse(args[1])) : 0);
             if (mode == "--showcase") return ShowcaseEntry.Run();
 
@@ -100,7 +106,7 @@ namespace LegionAmbient
         {
             GCSettings.LatencyMode = GCLatencyMode.Batch;
             OptOutOfThrottling();
-            Log.Write("---- Legion Ambient Keyboard " + typeof(Program).Assembly.GetName().Version.ToString(3) + " starting (" + AppPaths.ExePath + ")");
+            Log.Write("---- Legion Ambient Keyboard " + App.Version + " starting (" + AppPaths.ExePath + ")");
 
             Config cfg = Config.Load(AppPaths.ConfigFile);
             // Write the file if it is missing, or rewrite it (same values) when it predates newer options, so they show up there.
@@ -110,7 +116,7 @@ namespace LegionAmbient
                 if (File.Exists(AppPaths.ConfigFile))
                 {
                     string text = File.ReadAllText(AppPaths.ConfigFile);
-                    foreach (string key in new[] { "protectedVideo=", "boost=" })
+                    foreach (string key in new[] { "protectedVideo=", "boost=", "eachKey=" })
                         if (text.IndexOf(key, StringComparison.OrdinalIgnoreCase) < 0) outdated = true;
                 }
             }
@@ -234,6 +240,39 @@ namespace LegionAmbient
         }
     }
 
+    /// <summary>
+    /// Older keyboards take colours from any program. Lenovo's own apps (and Legion Toolkit) set them too, and win whenever they do.
+    /// </summary>
+    internal static class OtherLighting
+    {
+        static readonly string[,] Known =
+        {
+            { "LenovoVantage", "Lenovo Vantage" }, { "Lenovo.Vantage", "Lenovo Vantage" }, { "LegionZone", "Legion Zone" }, { "LZTray", "Legion Zone" },
+            { "LegionSpace", "Legion Space" }, { "Lenovo Legion Toolkit", "Lenovo Legion Toolkit" }
+        };
+
+        public static string Running()
+        {
+            var names = new List<string>();
+            for (int i = 0; i < Known.GetLength(0); i++)
+            {
+                Process[] found = Process.GetProcessesByName(Known[i, 0]);
+                if (found.Length > 0 && !names.Contains(Known[i, 1])) names.Add(Known[i, 1]);
+                foreach (Process p in found) p.Dispose();
+            }
+            return string.Join(", ", names.ToArray());
+        }
+
+        public static string Problem(out string title)
+        {
+            title = null;
+            string names = Running();
+            if (names.Length == 0) return null;
+            title = "Another app may change the keyboard";
+            return names + " can set this keyboard's lighting too. If the keys flicker or stop following the screen, close it.";
+        }
+    }
+
     internal static class Diagnostics
     {
         static StringBuilder report = new StringBuilder();
@@ -243,9 +282,46 @@ namespace LegionAmbient
             report.AppendLine(s);
         }
 
-        static int Finish(int code)
+        /// <summary>What a developer needs to add or fix a keyboard. No names, paths, serial numbers or screen pictures.</summary>
+        static void Machine()
         {
-            string file = Path.Combine(AppPaths.Dir, "diagnostics.txt");
+            Out("Made with Legion Ambient Keyboard " + App.Version + " to help support more keyboards. It lists the laptop model, its keyboard");
+            Out("lighting, the app's settings and its last log lines. It contains no names, file paths, serial numbers or screenshots.");
+            Out("");
+            using (var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS"))
+                if (k != null) Out("Laptop: " + k.GetValue("SystemVersion") + " (" + k.GetValue("SystemProductName") + "), BIOS " + k.GetValue("BIOSVersion"));
+            using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                if (k != null) Out("Windows " + k.GetValue("DisplayVersion") + ", build " + k.GetValue("CurrentBuildNumber") + "." + k.GetValue("UBR"));
+            string others = OtherLighting.Running();
+            Out("Other lighting apps running: " + (others.Length > 0 ? others : "none"));
+            Out("");
+            Out("Lighting controller channels:");
+            foreach (HidInfo h in HidInfo.List(0x048D)) Out("  " + h);
+            Out("");
+        }
+
+        static void LastLogLines()
+        {
+            Out("");
+            Out("Last log lines:");
+            try
+            {
+                string[] lines = File.ReadAllLines(AppPaths.LogFile);
+                for (int i = Math.Max(0, lines.Length - 25); i < lines.Length; i++)
+                    Out("  " + lines[i].Replace(AppPaths.ExePath, "(app)").Replace(AppPaths.Dir, "(app folder)").Replace(Environment.UserName, "(user)"));
+            }
+            catch (Exception ex) { Out("  not readable: " + ex.GetType().Name); }
+            Out("");
+            Out("Settings:");
+            try { foreach (string line in File.ReadAllLines(AppPaths.ConfigFile)) if (line.IndexOf('=') > 0 && line[0] != ';') Out("  " + line.Split(';')[0].Trim()); }
+            catch (Exception ex) { Out("  not readable: " + ex.GetType().Name); }
+        }
+
+        static int Finish(int code) { return Finish(code, "diagnostics.txt"); }
+
+        static int Finish(int code, string name)
+        {
+            string file = Path.Combine(AppPaths.Dir, name);
             try { File.WriteAllText(file, report.ToString()); } catch { }
             if (Native.AttachConsole(-1))
             {
@@ -254,15 +330,25 @@ namespace LegionAmbient
             return code;
         }
 
-        /// <summary>--probe: devices, display, a 3 second capture run. Changes no lighting.</summary>
-        public static int Probe()
+        /// <summary>--probe and --report: devices, display, 3 seconds of screen and of sound. Changes no lighting.</summary>
+        public static int Probe(bool report)
         {
-            Out("Legion Ambient Keyboard diagnostics  " + DateTime.Now);
+            Out("Legion Ambient Keyboard " + (report ? "support report  " : "diagnostics  ") + DateTime.Now);
+            if (report) Machine();
+            Config user = Config.Load(AppPaths.ConfigFile); // the user's own settings, so this shows what their keys get
             Out(DynamicLighting.Describe());
             var log = new StringBuilder();
-            List<LampArrayDevice> devs = LampArrayDevice.OpenAll(true, log);
+            List<LightDevice> devs = LightDevice.OpenAll(true, user.Driver, log);
+            bool perKeyChecked = false;
+            foreach (var d in devs) if (d is PerKeyDevice) perKeyChecked = true;
+            if (report && !perKeyChecked)
+            {
+                // Not used here, but its key map helps to support other keyboards.
+                PerKeyDevice p = PerKeyDevice.Find(log);
+                if (p != null) { log.AppendLine("Also answers as: " + p.Describe()); p.Dispose(); }
+            }
             if (log.Length > 0) Out(log.ToString());
-            if (devs.Count == 0) Out("No LampArray device found.");
+            if (devs.Count == 0) Out("No keyboard lighting found that the app can drive.");
             foreach (var d in devs) Out(d.Describe());
 
             var cap = new ScreenCapture();
@@ -286,16 +372,16 @@ namespace LegionAmbient
                     if (r > 0 && ms > worst) worst = ms;
                 }
                 Out(string.Format("3 s run: {0} new images, {1} idle waits, {2} errors", frames, timeouts, errors));
-                if (frames > 0) SaveGridBmp(cap, Path.Combine(AppPaths.Dir, "diagnostics-grid.bmp"));
+                if (frames > 0 && !report) SaveGridBmp(cap, Path.Combine(AppPaths.Dir, "diagnostics-grid.bmp"));
                 if (devs.Count > 0 && frames > 0)
                 {
                     var d = devs[0];
-                    var ce = new ColorEngine(d.HorizontalFractions());
+                    var ce = new ColorEngine(d);
                     var lin = new float[d.LampCount * 3];
                     var tgt = new float[d.LampCount * 3];
-                    Config cfg = Config.Load(AppPaths.ConfigFile); // the user's own settings, so this is what their keys get
+                    Config cfg = user;
                     ce.Compute(cap.Grid, cap.GridW, cap.GridH, cfg, 0, lin);
-                    float peak = ColorEngine.Curve(lin, cfg, tgt);
+                    float peak = ce.SceneLevel(tgt, ColorEngine.Curve(lin, cfg, tgt), cfg);
                     var levels = new StringBuilder("Brightest zone: ");
                     string[] names = { "off", "normal", "strong" };
                     for (int b = 0; b < names.Length; b++)
@@ -337,7 +423,11 @@ namespace LegionAmbient
             meter.Stop();
 
             foreach (var d in devs) d.Dispose();
-            return Finish(0);
+            if (!report) return Finish(0);
+            LastLogLines();
+            int code = Finish(0, "support-report.txt");
+            Native.ShellExecute(IntPtr.Zero, "open", "notepad.exe", "\"" + Path.Combine(AppPaths.Dir, "support-report.txt") + "\"", null, 1);
+            return code;
         }
 
         /// <summary>Writes the sampled grid (what the keyboard "sees") as a 4x enlarged 24-bit BMP.</summary>
@@ -370,9 +460,9 @@ namespace LegionAmbient
         {
             Out("Keyboard test  " + DateTime.Now);
             var log = new StringBuilder();
-            var devs = LampArrayDevice.OpenAll(false, log);
+            var devs = LightDevice.OpenAll(false, Config.Load(AppPaths.ConfigFile).Driver, log);
             if (log.Length > 0) Out(log.ToString());
-            if (devs.Count == 0) { Out("No LampArray keyboard found."); return Finish(1); }
+            if (devs.Count == 0) { Out("No keyboard lighting found that the app can drive."); return Finish(1); }
             var d = devs[0];
             for (int i = 1; i < devs.Count; i++) devs[i].Dispose();
             Out(d.Describe().Split('\n')[0]);
@@ -396,19 +486,20 @@ namespace LegionAmbient
                     Out("all " + names[s] + ": " + (ok ? "sent" : "FAILED"));
                     Thread.Sleep(1500);
                 }
-                // light running left -> right, twice
-                for (int pass = 0; pass < 2; pass++)
-                    for (int k = 0; k < n; k++)
+                // light running left -> right, twice (per-key: then back row -> front row)
+                int columns = d.PerKey ? 24 : n;
+                for (int pass = 0; pass < (d.PerKey ? 3 : 2); pass++)
+                    for (int k = 0; k < (pass == 2 ? 8 : columns); k++)
                     {
                         for (int i = 0; i < n; i++)
                         {
-                            bool on = i == k;
+                            bool on = !d.PerKey ? i == k : pass == 2 ? (int)(d.Y[i] * 8) == k : Math.Abs(d.X[i] - (k + 0.5) / columns) <= Math.Max(d.W[i], 1f / columns) / 2;
                             rgb[i * 3] = on ? (byte)255 : (byte)0; rgb[i * 3 + 1] = on ? (byte)140 : (byte)0; rgb[i * 3 + 2] = on ? (byte)0 : (byte)20;
                         }
                         var t = Stopwatch.StartNew();
                         if (!d.Send(rgb, null)) { Out("send failed during sweep"); break; }
                         times.Add(t.Elapsed.TotalMilliseconds);
-                        Thread.Sleep(60);
+                        Thread.Sleep(pass == 2 ? 180 : 60);
                     }
                 // rainbow scroll, 3 s at 60 fps
                 var run = Stopwatch.StartNew();
@@ -427,7 +518,7 @@ namespace LegionAmbient
                     var t = Stopwatch.StartNew();
                     if (!d.Send(rgb, null)) { Out("send failed during rainbow"); break; }
                     times.Add(t.Elapsed.TotalMilliseconds);
-                    Thread.Sleep(16);
+                    Thread.Sleep(Math.Max(16, 1000 / d.MaxFps));
                 }
                 } while (total.Elapsed.TotalSeconds < loopSeconds);
             }

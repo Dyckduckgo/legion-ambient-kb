@@ -39,6 +39,14 @@ namespace LegionAmbient
         public const int BoostOff = 0, BoostNormal = 1, BoostStrong = 2;
         static readonly string[] BoostNames = { "off", "normal", "strong" };
 
+        /// <summary>Per-key keyboards: every key shows its own spot on screen (false = whole columns, like zone keyboards).</summary>
+        public bool EachKey = true;
+
+        /// <summary>How to talk to the keyboard. Auto is right unless a keyboard is detected wrongly.</summary>
+        public int Driver = DriverAuto;
+        public const int DriverAuto = 0, DriverLampArray = 1, DriverPerKey = 2, DriverFourZone = 3;
+        static readonly string[] DriverNames = { "auto", "lamparray", "perkey", "4zone" };
+
         public Config Clone() { return (Config)MemberwiseClone(); }
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -92,6 +100,8 @@ namespace LegionAmbient
                 case "alllamparrays": AllLampArrays = B(v); break;
                 case "paused": Paused = B(v); break;
                 case "soundonly": SoundOnly = B(v); break;
+                case "eachkey": EachKey = B(v); break;
+                case "keyboard": Driver = Math.Max(0, Array.IndexOf(DriverNames, v.Trim().ToLowerInvariant())); break;
                 case "boost":
                     {
                         int k = Array.IndexOf(BoostNames, v.Trim().ToLowerInvariant());
@@ -136,6 +146,7 @@ namespace LegionAmbient
             GridWidth = Clamp(GridWidth, 32, 256);
             ProtectedVideo = Clamp(ProtectedVideo, ProtectedSound, ProtectedDark);
             Boost = Clamp(Boost, BoostOff, BoostStrong);
+            Driver = Clamp(Driver, DriverAuto, DriverFourZone);
         }
 
         public void Save(string path)
@@ -154,6 +165,7 @@ namespace LegionAmbient
             sb.AppendLine("regionBottom=" + RegionBottom + "       ;   (0 / 100 = whole screen, 50 / 100 = bottom half)");
             sb.AppendLine("blackBars=" + (BlackBars ? "true" : "false") + "       ; ignore movie letterbox / pillarbox bars");
             sb.AppendLine("mirror=" + (Mirror ? "true" : "false") + "         ; swap left and right");
+            sb.AppendLine("eachKey=" + (EachKey ? "true" : "false") + "        ; per-key keyboards: true = every key shows its own spot on screen, false = whole columns");
             sb.AppendLine("protectedVideo=" + ProtectedNames[ProtectedVideo] + "  ; copy-protected video (Netflix, Prime...) is hidden from capture: sound = react to the audio, glow = soft ambient light, dark = show the black");
             sb.AppendLine("soundOnly=" + (SoundOnly ? "true" : "false") + "      ; true = always react to sound instead of the screen");
             sb.AppendLine();
@@ -168,6 +180,7 @@ namespace LegionAmbient
             sb.AppendLine("[advanced]");
             sb.AppendLine("keepAliveMs=" + KeepAliveMs + "      ; re-send colours this often when the screen is static");
             sb.AppendLine("gridWidth=" + GridWidth + "        ; internal sampling resolution (32-256)");
+            sb.AppendLine("keyboard=" + DriverNames[Driver] + "        ; how to talk to the keyboard: auto, lamparray (2025 and newer), perkey or 4zone (older). Leave on auto unless it is detected wrongly");
             sb.AppendLine("allLampArrays=" + (AllLampArrays ? "true" : "false") + "  ; also drive other Dynamic Lighting devices (mouse, strips)");
             sb.AppendLine("paused=" + (Paused ? "true" : "false"));
             string tmp = path + ".tmp";
